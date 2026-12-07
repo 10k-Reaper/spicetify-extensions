@@ -31,6 +31,8 @@
 //   - includes a profiler: start recording, scroll, stop, and see cost
 //     attributed by extension/script; the biggest non-Spotify sources then
 //     become findings automatically
+//   - shows a one-time first-install prompt that points at the repository's
+//     Star button (it only opens a page when the user presses Star)
 //
 // What it never does
 //   - it does not disable, uninstall or update any extension/snippet/theme
@@ -55,7 +57,7 @@
   "use strict";
   if (window.__perfAdviser) return;
 
-  const VERSION = "1.1.1";
+  const VERSION = "1.2.0";
   const STATE_KEY = "perf-adviser:state";
   const FIX_ID = "perf-adviser-fixes";
   const SCROLL_CLASS = "perf-adviser-scrolling";
@@ -1041,6 +1043,141 @@
   function notify(msg, isError) {
     try { Spicetify.showNotification(msg, !!isError, 4000); } catch { /* ignore */ }
   }
+
+  // First-install nudge: one dismissible prompt to star the repository. The
+  // marker is written before the prompt renders, so a reload cannot show it
+  // twice. It never blocks the panel and carries no migration state.
+  const STAR_PROMPT_KEY = "perf-adviser:star-prompt-v1";
+  const STAR_PROMPT_ID = "perf-adviser-star";
+  function starPromptStyle() {
+    const id = "perf-adviser-star-style";
+    if (document.getElementById(id)) return;
+    const style = document.createElement("style");
+    style.id = id;
+    style.textContent = `
+#${STAR_PROMPT_ID} {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 2147483600;
+  width: min(340px, calc(100vw - 32px));
+  display: flex;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 18px;
+  color: var(--spice-text, #fff);
+  background: var(--spice-card, #181818);
+  border: 1px solid rgba(128, 128, 128, 0.22);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  font-family: var(--font-family, inherit);
+  opacity: 0;
+  transform: translateY(12px);
+  transition: opacity 220ms ease, transform 220ms ease;
+  pointer-events: none;
+}
+#${STAR_PROMPT_ID}.pa-star-visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+#${STAR_PROMPT_ID} .pa-star-body {
+  min-width: 0;
+  flex: 1;
+}
+#${STAR_PROMPT_ID} .pa-star-title {
+  font-size: 14px;
+  font-weight: 800;
+}
+#${STAR_PROMPT_ID} .pa-star-text {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--spice-subtext, rgba(255, 255, 255, 0.68));
+}
+#${STAR_PROMPT_ID} .pa-star-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+#${STAR_PROMPT_ID} .pa-star-actions button {
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+#${STAR_PROMPT_ID} .pa-star-later {
+  color: var(--spice-subtext, rgba(255, 255, 255, 0.72));
+  background: rgba(255, 255, 255, 0.08);
+}
+#${STAR_PROMPT_ID} .pa-star-star {
+  color: var(--spice-button-text, #000);
+  background: var(--spice-button, #1ed760);
+}
+#${STAR_PROMPT_ID} .pa-star-close {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--spice-subtext, rgba(255, 255, 255, 0.62));
+  background: transparent;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+#${STAR_PROMPT_ID} .pa-star-close:hover {
+  color: var(--spice-text, #fff);
+  background: rgba(255, 255, 255, 0.1);
+}
+`;
+    document.head.appendChild(style);
+  }
+  function maybeStarPrompt() {
+    try {
+      if (localStorage.getItem(STAR_PROMPT_KEY)) return;
+      localStorage.setItem(STAR_PROMPT_KEY, "1");
+    } catch { return; }
+    if (document.getElementById(STAR_PROMPT_ID)) return;
+    starPromptStyle();
+    const wrap = document.createElement("div");
+    wrap.id = STAR_PROMPT_ID;
+    wrap.setAttribute("role", "dialog");
+    wrap.setAttribute("aria-label", "Enjoying Perf Adviser?");
+    wrap.innerHTML =
+      '<div class="pa-star-body">' +
+      '<div class="pa-star-title">Enjoying Perf Adviser?</div>' +
+      '<div class="pa-star-text">Star the repository to support the project and help others find it.</div>' +
+      '<div class="pa-star-actions">' +
+      '<button type="button" class="pa-star-later">Maybe later</button>' +
+      '<button type="button" class="pa-star-star">Star on GitHub</button>' +
+      "</div></div>" +
+      '<button type="button" class="pa-star-close" aria-label="Close">&times;</button>';
+    // Liquid Lyrics Revival is in the same repository and may show its own
+    // first-install prompt at the same corner. Stack above it rather than
+    // letting two toasts land on top of each other.
+    if (document.getElementById("ll-star-prompt")) wrap.style.bottom = "190px";
+    document.body.appendChild(wrap);
+    requestAnimationFrame(() => wrap.classList.add("pa-star-visible"));
+    const close = () => {
+      wrap.classList.remove("pa-star-visible");
+      setTimeout(() => wrap.remove(), 220);
+    };
+    wrap.querySelector(".pa-star-close").addEventListener("click", close);
+    wrap.querySelector(".pa-star-later").addEventListener("click", close);
+    wrap.querySelector(".pa-star-star").addEventListener("click", () => {
+      window.open("https://github.com/10k-Reaper/spicetify-extensions", "_blank");
+      close();
+    });
+  }
+
   // Reloads the Spotify window, which re-runs every extension from disk. This
   // is the only reload that does not need the Spicetify CLI; it cannot pick up
   // config changes made by `spicetify apply`.
@@ -4208,5 +4345,8 @@
         syncOffscreen();
       },
     };
+
+    await sleep(2600);
+    maybeStarPrompt();
   })();
 })();

@@ -35,6 +35,12 @@ In accordance with AGPL-3.0, the modifications are recorded here:
 - Replaced the Discord header button with a "Report an issue" button that links
   to the host repository's Issues page.
 - Pointed the Star on GitHub button at the host repository.
+- Added a first-install "star the repository" prompt.
+- Closed the panel when Spotify's top-bar Home button is pressed.
+- Made the animated-background toggle remove the background in fullscreen and
+  cinema, matching the normal view.
+- Mounted the sync editor and its confirm dialog inside the fullscreen element.
+- Added fullscreen/cinema volume and add-to-playlist controls.
 - Updated the README and repository manifest for the monorepo.
 
 The upstream copyright notice and AGPL-3.0 license text are retained in

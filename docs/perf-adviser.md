@@ -93,7 +93,7 @@ If you change an extension file by hand, the header's **Reload Spotify** button 
 | Page zoom | 100% | Shows the current zoom. When it is not 100%, offers **Reset zoom to 100%**, which fixes the whole-UI-shrink bug after backgrounding. | Changes Spotify's page-zoom setting; this is the only Spotify setting the extension can change, and only when you press the button. |
 | Pause all fixes | Off | One switch at the top of the fixes card. It removes every injected rule, makes the runtime patches inactive, stops the Home scroll class and disconnects the offscreen-animation observer, while keeping every individual choice. The icon and panel stay available, and a paused banner in every tab offers **Resume all fixes**, which restores the same combination. | None. It only removes rules and classes this extension added; Spotify itself is unchanged. |
 
-The panel remembers your choices in `localStorage["perf-adviser:state"]`. Selector health is a read-only table; the guided bisect stores its run in `localStorage["perf-adviser:bisect"]` so a reload does not lose it.
+The panel remembers your choices in `localStorage["perf-adviser:state"]`. Selector health is a read-only table; the guided bisect stores its run in `localStorage["perf-adviser:bisect"]` so a reload does not lose it. A one-time first-install prompt that points at the repository's **Star** button records itself in `localStorage["perf-adviser:star-prompt-v1"]` and never appears again.
 
 ## Results
 

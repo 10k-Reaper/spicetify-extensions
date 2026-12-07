@@ -39,6 +39,15 @@ In accordance with AGPL-3.0, the changes in this fork are marked here:
 - Removed the upstream "SpotiKit move notice" modal and its
   `spotikit-move-notice-dismissed` localStorage key; this fork stays on
   Spicetify.
+- Clicking Spotify's top-bar Home button now closes the lyrics panel, including
+  when Home is the page you are already on.
+- Disabling the animated background now also removes it in fullscreen and
+  cinema instead of leaving the picture behind.
+- Create / Edit Sync now opens and works inside native fullscreen.
+- Added a volume slider and an add-to-playlist picker to the fullscreen and
+  cinema control pill.
+- Added a one-time "star the repository" prompt on first install
+  (`liquid-lyrics-star-prompt-v1`).
 - Updated this README and the repository manifest for the monorepo.
 
 ## Features
@@ -136,7 +145,8 @@ the moment you move the mouse. The cursor goes with it, and the delay is adjusta
 track detail can fade out separately, so you can keep the song name and drop the album.
 
 Player controls appear in the control pill automatically in fullscreen, so play, pause and
-skip stay within reach even when the song card sits far off to one side.
+skip stay within reach even when the song card sits far off to one side. The same pill adds a
+volume slider and an add-to-playlist picker in fullscreen and cinema.
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/aad14920-2ff9-43e3-828f-22e73c4f89e2" width="100%">
