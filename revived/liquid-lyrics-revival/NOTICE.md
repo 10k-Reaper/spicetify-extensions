@@ -47,7 +47,8 @@ In accordance with AGPL-3.0, the modifications are recorded here:
   Spotify 1.3.9 Now Playing View by targeting its `data-npv-root` panel while
   retaining the legacy `NPV_Panel_OpenDiv` path.
 - Expanded the add-to-playlist picker with album art, folder grouping,
-  multi-select, a duplicate-entry confirmation, and a fullscreen-safe toast.
+  multi-select, a duplicate-entry confirmation, a fullscreen-safe toast, and
+  folder headers that stay pinned while scrolling that folder.
 - Updated the README and repository manifest for the monorepo.
 
 The upstream copyright notice and AGPL-3.0 license text are retained in
