@@ -43,9 +43,17 @@ In accordance with AGPL-3.0, the changes in this fork are marked here:
   when Home is the page you are already on.
 - Disabling the animated background now also removes it in fullscreen and
   cinema instead of leaving the picture behind.
+- Colour backgrounds now keep their colour in fullscreen and cinema instead of
+  falling back to black.
 - Create / Edit Sync now opens and works inside native fullscreen.
 - Added a volume slider and an add-to-playlist picker to the fullscreen and
   cinema control pill.
+- Restored the sidebar lyrics card, card replacement and background in the
+  Spotify 1.3.9 Now Playing View, which moved to a new panel wrapper.
+- The add-to-playlist picker now shows album art and folders, supports adding
+  to several playlists at once, asks before adding a song that is already in a
+  playlist, and confirms the result with a toast that also appears in
+  fullscreen.
 - Added a one-time "star the repository" prompt on first install
   (`liquid-lyrics-star-prompt-v1`).
 - Updated this README and the repository manifest for the monorepo.
@@ -146,7 +154,9 @@ track detail can fade out separately, so you can keep the song name and drop the
 
 Player controls appear in the control pill automatically in fullscreen, so play, pause and
 skip stay within reach even when the song card sits far off to one side. The same pill adds a
-volume slider and an add-to-playlist picker in fullscreen and cinema.
+volume slider and an add-to-playlist picker in fullscreen and cinema. The picker shows album
+art and folders, lets you tick several playlists and add to them together, asks before adding
+a song that is already in one, and shows the result without leaving fullscreen.
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/aad14920-2ff9-43e3-828f-22e73c4f89e2" width="100%">
@@ -196,7 +206,9 @@ player enlarged in the middle instead, or the cover art spinning like a record.
 Spotify once had a sidebar lyrics card and later removed it.
 
 Liquid Lyrics Revival brings this feature back with a modern design. The card can be collapsed,
-opened, or expanded into a large view, and its height and minimum height are yours to set.
+opened, or expanded into a large view, and its height and minimum height are yours to set. It
+works in the current Now Playing View as well as the older side panel, including replacing
+Spotify's own lyrics card and painting the animated background behind the panel.
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/b6ba0b66-c27a-427a-af0f-485eea8a73d4" height="500">

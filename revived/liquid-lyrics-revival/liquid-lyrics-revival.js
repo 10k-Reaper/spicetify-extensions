@@ -261,7 +261,118 @@ function llPlaylistControl() {
   return t;
 }
 var llPlaylistPickerKey = null;
+var llConfirmResolve = null;
+var llConfirmKey = null;
+var llPlaylistArtCache = new Map();
+function llDismissConfirm(t) {
+  let e = document.getElementById("ll-playlist-confirm");
+  let i = llConfirmResolve;
+  llConfirmResolve = null;
+  if (llConfirmKey) {
+    document.removeEventListener("keydown", llConfirmKey, true);
+    llConfirmKey = null;
+  }
+  if (e) {
+    e.classList.remove("visible");
+    window.setTimeout(() => e.remove(), 180);
+  }
+  if (i) i(!!t);
+}
+function llConfirmAlreadyAdded(t) {
+  return new Promise((e) => {
+    llDismissConfirm(false);
+    let i = document.createElement("div");
+    i.id = "ll-playlist-confirm";
+    i.className = "ll-playlist-confirm";
+    i.setAttribute("role", "alertdialog");
+    i.setAttribute("aria-modal", "true");
+    i.setAttribute("aria-label", "Already added");
+    i.innerHTML = '<div class="ll-playlist-confirm-shell"><div class="ll-playlist-confirm-title">Already added</div><div class="ll-playlist-confirm-text"></div><div class="ll-playlist-confirm-list"></div><div class="ll-playlist-confirm-actions"><button type="button" class="ll-playlist-confirm-cancel">Don\u2019t add</button><button type="button" class="ll-playlist-confirm-ok">Add anyway</button></div></div>';
+    i.querySelector(".ll-playlist-confirm-text").textContent = t.length === 1 ? "This song is already in \u201c" + t[0] + "\u201d." : "This song is already in " + t.length + " playlists.";
+    let r = i.querySelector(".ll-playlist-confirm-list");
+    for (let n of t) {
+      let a = document.createElement("div");
+      a.className = "ll-playlist-confirm-item";
+      a.textContent = n;
+      r.appendChild(a);
+    }
+    llMountTarget().appendChild(i);
+    requestAnimationFrame(() => i.classList.add("visible"));
+    llConfirmResolve = e;
+    let s = () => llDismissConfirm(false);
+    let l = () => llDismissConfirm(true);
+    i.querySelector(".ll-playlist-confirm-cancel").addEventListener("click", s);
+    i.querySelector(".ll-playlist-confirm-ok").addEventListener("click", l);
+    i.addEventListener("click", (n) => { if (n.target === i) s(); });
+    llConfirmKey = (n) => {
+      if (n.key === "Escape") {
+        n.preventDefault();
+        n.stopPropagation();
+        s();
+      }
+    };
+    document.addEventListener("keydown", llConfirmKey, true);
+    requestAnimationFrame(() => i.querySelector(".ll-playlist-confirm-ok").focus());
+  });
+}
+function llToast(t, e) {
+  document.querySelectorAll(".ll-toast").forEach((n) => n.remove());
+  let i = document.createElement("div");
+  i.className = "ll-toast" + (e ? " ll-toast-error" : "");
+  i.setAttribute("role", "status");
+  i.textContent = t;
+  llMountTarget().appendChild(i);
+  requestAnimationFrame(() => i.classList.add("visible"));
+  window.setTimeout(() => {
+    i.classList.remove("visible");
+    window.setTimeout(() => i.remove(), 260);
+  }, 3200);
+}
+function llPlaylistImageFrom(t) {
+  let e = t?.images ?? t?.pictures ?? t?.picture ?? t?.coverArt?.sources ?? t?.album?.images ?? t?.image ?? t?.imageUrl ?? "";
+  if (!Array.isArray(e)) e = e ? [e] : [];
+  let i = e[0];
+  let r = String(i?.url ?? i?.uri ?? i ?? "");
+  if (r.startsWith("spotify:image:")) r = "https://i.scdn.co/image/" + r.slice(14);
+  return r;
+}
+function llPlaylistImage(t) {
+  let e = String(t?.uri || "");
+  if (e && llPlaylistArtCache.has(e)) return llPlaylistArtCache.get(e);
+  let i = llPlaylistImageFrom(t);
+  if (e && i) llPlaylistArtCache.set(e, i);
+  return i;
+}
+function llLoadPlaylistArt(t, e) {
+  let i = String(t?.uri || "");
+  if (!i || llPlaylistArtCache.has(i)) return;
+  let r = Spicetify.Platform?.PlaylistAPI?.getMetadata;
+  if (typeof r != "function") return;
+  llPlaylistArtCache.set(i, "");
+  Promise.resolve(r.call(Spicetify.Platform.PlaylistAPI, i)).then((n) => {
+    let a = llPlaylistImageFrom(n);
+    if (!a) return;
+    llPlaylistArtCache.set(i, a);
+    if (!e.isConnected) return;
+    let o = e.querySelector("img");
+    if (!o) {
+      o = document.createElement("img");
+      o.alt = "";
+      o.loading = "lazy";
+      o.addEventListener("error", () => o.remove());
+      e.appendChild(o);
+    }
+    o.src = a;
+  }).catch(() => {});
+}
+function llPlaylistOwnerName(t) {
+  return String(t?.owner?.username ?? t?.owner?.name ?? t?.owner?.displayName ?? t?.owner?.display_name ?? "");
+}
+function llPlaylistItemUri(t) {
+  return String(t?.uri ?? t?.track?.uri ?? t?.item?.uri ?? t?.trackMetadata?.trackUri ?? "");
+}
 function llClosePlaylistPicker() {
+  llDismissConfirm(false);
   let t = document.getElementById("ll-playlist-picker");
   if (t) {
     t.classList.remove("visible");
@@ -283,7 +394,7 @@ function llOpenPlaylistPicker() {
   let e = Spicetify.Player?.data?.item;
   let i = String(e?.uri || "");
   if (!i) {
-    Spicetify.showNotification?.("No song playing");
+    llToast("No song playing", true);
     return;
   }
   let r = document.createElement("div");
@@ -291,93 +402,222 @@ function llOpenPlaylistPicker() {
   r.className = "ll-playlist-picker";
   r.setAttribute("role", "dialog");
   r.setAttribute("aria-label", "Add to playlist");
-  r.innerHTML = '<div class="ll-playlist-picker-shell"><div class="ll-playlist-picker-head"><h3>Add to playlist</h3><button type="button" class="ll-playlist-close" aria-label="Close">' + z.close + '</button></div><input class="ll-playlist-search" type="search" placeholder="Find a playlist" aria-label="Find a playlist" autocomplete="off"><div class="ll-playlist-list" role="listbox"></div><p class="ll-playlist-status">Loading playlists\u2026</p></div>';
+  r.innerHTML = '<div class="ll-playlist-picker-shell"><div class="ll-playlist-picker-head"><div class="ll-playlist-picker-heading"><h3>Add to playlist</h3><p class="ll-playlist-sub">Choose one or more playlists</p></div><button type="button" class="ll-playlist-close" aria-label="Close">' + z.close + '</button></div><input class="ll-playlist-search" type="search" placeholder="Find a playlist" aria-label="Find a playlist" autocomplete="off"><div class="ll-playlist-list" role="listbox" aria-multiselectable="true"></div><p class="ll-playlist-status">Loading playlists\u2026</p><div class="ll-playlist-footer"><span class="ll-playlist-count">Select playlists to add</span><button type="button" class="ll-playlist-done" disabled>Done</button></div></div>';
   llMountTarget().appendChild(r);
   requestAnimationFrame(() => r.classList.add("visible"));
   let n = r.querySelector(".ll-playlist-list");
   let a = r.querySelector(".ll-playlist-status");
   let o = r.querySelector(".ll-playlist-search");
   let s = r.querySelector(".ll-playlist-close");
-  let l = [];
-  let d = false;
-  let c = (m) => {
-    for (let v of m || []) {
-      if (!v) continue;
-      if (v.type === "folder" || v.type === "folderWithItems") {
-        c(v.items);
-        continue;
+  let l = r.querySelector(".ll-playlist-done");
+  let d = r.querySelector(".ll-playlist-count");
+  let c = [];
+  let u = new Set();
+  let h = false;
+  let m = false;
+  let v = (p) => String(p?.uri || "");
+  let S = (p, f, b) => {
+    if (!p) return null;
+    let y = String(p.uri || "");
+    let T = String(p.type || "");
+    if (T === "folder" || T === "folderWithItems" || (Array.isArray(p.items) && !y.includes(":playlist:"))) {
+      let x = [];
+      for (let w of p.items || []) {
+        let A = S(w, f + 1, b);
+        if (A) x.push(A);
       }
-      let h = String(v.uri || "");
-      if (h.includes(":playlist:") && !l.some((p) => p.uri === h)) l.push(v);
+      return x.length ? { kind: "folder", name: String(p.name || "Folder"), depth: f, children: x } : null;
     }
+    if (!y.includes(":playlist:")) return null;
+    if (b.has(y)) return null;
+    b.add(y);
+    return { kind: "playlist", data: p, depth: f };
   };
-  let u = (m) => {
+  let k = (p) => {
+    let f = [];
+    let b = new Set();
+    for (let y of p || []) {
+      let T = S(y, 0, b);
+      if (T) f.push(T);
+    }
+    return f;
+  };
+  let j = (p, f) => {
+    let b = String(p.name || "Untitled playlist");
+    let y = llPlaylistOwnerName(p);
+    let T = document.createElement("button");
+    T.type = "button";
+    let x = String(p.uri);
+    T.className = "ll-playlist-item" + (u.has(x) ? " ll-selected" : "");
+    T.dataset.uri = x;
+    T.style.setProperty("--ll-depth", String(f));
+    T.setAttribute("role", "option");
+    T.setAttribute("aria-selected", u.has(x) ? "true" : "false");
+    T.innerHTML = '<span class="ll-playlist-art"><span class="ll-playlist-art-fallback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span></span><span class="ll-playlist-meta"><span class="ll-playlist-name"></span><span class="ll-playlist-owner"></span></span><span class="ll-playlist-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19 7.5"/></svg></span>';
+    T.querySelector(".ll-playlist-name").textContent = b;
+    T.querySelector(".ll-playlist-owner").textContent = y || "Playlist";
+    let w = T.querySelector(".ll-playlist-art");
+    let A = llPlaylistImage(p);
+    if (A) {
+      let q = document.createElement("img");
+      q.alt = "";
+      q.loading = "lazy";
+      q.src = A;
+      q.addEventListener("error", () => q.remove());
+      w.appendChild(q);
+    } else {
+      llLoadPlaylistArt(p, w);
+    }
+    T.addEventListener("click", () => {
+      if (h) return;
+      if (u.has(x)) u.delete(x);
+      else u.add(x);
+      T.classList.toggle("ll-selected", u.has(x));
+      T.setAttribute("aria-selected", u.has(x) ? "true" : "false");
+      R();
+    });
+    return T;
+  };
+  let C = (p, f) => {
+    let b = document.createElement("div");
+    b.className = "ll-playlist-folder";
+    b.style.setProperty("--ll-depth", String(f));
+    b.innerHTML = '<span class="ll-playlist-folder-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/></svg></span><span class="ll-playlist-folder-name"></span>';
+    b.querySelector(".ll-playlist-folder-name").textContent = String(p.name || "Folder");
+    return b;
+  };
+  let R = () => {
+    let p = u.size;
+    d.textContent = p === 0 ? "Select playlists to add" : p === 1 ? "1 playlist selected" : p + " playlists selected";
+    l.disabled = p === 0 || h;
+    l.textContent = h ? "Adding\u2026" : "Done";
+  };
+  let N = (p) => {
     n.replaceChildren();
-    let v = String(m || "").trim().toLowerCase();
-    let h = 0;
-    for (let p of l) {
-      let f = String(p.name || "Untitled playlist");
-      if (v && !f.toLowerCase().includes(v)) continue;
-      h++;
-      let b = document.createElement("button");
-      b.type = "button";
-      b.className = "ll-playlist-item";
-      b.setAttribute("role", "option");
-      b.innerHTML = '<span class="ll-playlist-name"></span><span class="ll-playlist-owner"></span>';
-      b.querySelector(".ll-playlist-name").textContent = f;
-      b.querySelector(".ll-playlist-owner").textContent = p.owner?.username || p.owner?.name || "";
-      b.addEventListener("click", async () => {
-        if (b.disabled) return;
-        b.disabled = true;
-        b.classList.add("ll-playlist-adding");
-        try {
-          let S = Spicetify.Platform?.PlaylistAPI?.add;
-          if (typeof S != "function") throw new Error("PlaylistAPI unavailable");
-          await S.call(Spicetify.Platform.PlaylistAPI, p.uri, [i], { after: "end" });
-          Spicetify.showNotification?.("Added to " + f);
-          llClosePlaylistPicker();
-        } catch {
-          b.disabled = false;
-          b.classList.remove("ll-playlist-adding");
-          Spicetify.showNotification?.("Couldn't add to that playlist", true);
+    let f = String(p || "").trim().toLowerCase();
+    let b = 0;
+    let y = (T, x) => {
+      for (let w of T) {
+        if (w.kind === "folder") {
+          if (f) {
+            y(w.children, x);
+            continue;
+          }
+          n.appendChild(C(w, x));
+          y(w.children, x + 1);
+          continue;
         }
-      });
-      n.appendChild(b);
-    }
-    a.hidden = h > 0;
-    if (!h) a.textContent = v ? "No matching playlists." : "No playlists found.";
+        let A = String(w.data?.name || "Untitled playlist");
+        if (f && !A.toLowerCase().includes(f) && !llPlaylistOwnerName(w.data).toLowerCase().includes(f)) continue;
+        b++;
+        n.appendChild(j(w.data, x));
+      }
+    };
+    y(c, 0);
+    a.hidden = b > 0;
+    if (!b) a.textContent = f ? "No matching playlists." : "No playlists found.";
   };
-  let h = async () => {
-    if (d) return;
-    d = true;
-    try {
-      let m = await Spicetify.Platform?.RootlistAPI?.getContents?.();
-      c(m?.items);
-    } catch {}
-    if (!l.length) {
+  let P0 = (p, f) => {
+    for (let b of p) {
+      if (b.kind === "playlist" && String(b.data.uri) === f) return b.data;
+      if (b.kind === "folder") {
+        let y = P0(b.children, f);
+        if (y) return y;
+      }
+    }
+    return null;
+  };
+  let E = async () => {
+    if (h || !u.size) return;
+    let p = [];
+    for (let f of u) {
+      let b = P0(c, f);
+      if (b) p.push(b);
+    }
+    if (!p.length) return;
+    h = true;
+    R();
+    a.hidden = false;
+    a.textContent = "Checking playlists\u2026";
+    let f = [];
+    let b = Spicetify.Platform?.PlaylistAPI?.getContents;
+    if (typeof b === "function") {
+      for (let y of p) {
+        try {
+          let T = await b.call(Spicetify.Platform.PlaylistAPI, y.uri);
+          let x = T?.items || T?.contents?.items || T?.rows || [];
+          if (x.some((w) => llPlaylistItemUri(w) === i)) f.push(y);
+        } catch {}
+      }
+    }
+    if (!r.isConnected || !r.classList.contains("visible")) {
+      h = false;
+      return;
+    }
+    let y = true;
+    if (f.length) {
+      a.hidden = true;
+      y = await llConfirmAlreadyAdded(f.map((T) => String(T.name || "Untitled playlist")));
+      if (!r.isConnected || !r.classList.contains("visible")) {
+        h = false;
+        return;
+      }
+    }
+    let T = y ? p : p.filter((x) => !f.includes(x));
+    let x = [];
+    let w = [];
+    a.hidden = false;
+    a.textContent = "Adding\u2026";
+    let A = Spicetify.Platform?.PlaylistAPI?.add;
+    for (let q of T) {
       try {
-        let m = await Spicetify.CosmosAsync?.get?.("sp://core-playlist/v1/rootlist");
-        c(m?.items || m?.rows);
+        if (typeof A != "function") throw new Error("PlaylistAPI unavailable");
+        await A.call(Spicetify.Platform.PlaylistAPI, q.uri, [i], { after: "end" });
+        x.push(q);
+      } catch {
+        w.push(q);
+      }
+    }
+    h = false;
+    llClosePlaylistPicker();
+    if (x.length) llToast(x.length === 1 ? "Added to " + String(x[0]?.name || "playlist") : "Added to " + x.length + " playlists");
+    else if (!T.length) llToast("Already in " + (f.length === 1 ? String(f[0]?.name || "playlist") : f.length + " playlists"));
+    if (w.length) llToast("Couldn\u2019t add to " + (w.length === 1 ? String(w[0]?.name || "1 playlist") : w.length + " playlists"), true);
+  };
+  let F = async () => {
+    if (m) return;
+    m = true;
+    let p = [];
+    try {
+      let f = await Spicetify.Platform?.RootlistAPI?.getContents?.();
+      p = k(f?.items);
+    } catch {}
+    if (!p.length) {
+      try {
+        let f = await Spicetify.CosmosAsync?.get?.("sp://core-playlist/v1/rootlist");
+        p = k(f?.items || f?.rows);
       } catch {}
     }
-    l.sort((m, v) => String(m.name || "").localeCompare(String(v.name || "")));
+    c = p;
     a.textContent = "No playlists found.";
-    u("");
+    N("");
   };
-  llPlaylistPickerKey = (m) => {
-    if (m.key === "Escape") {
-      m.preventDefault();
-      m.stopPropagation();
+  llPlaylistPickerKey = (p) => {
+    if (p.key === "Escape" && !document.getElementById("ll-playlist-confirm")) {
+      p.preventDefault();
+      p.stopPropagation();
       llClosePlaylistPicker();
     }
   };
   document.addEventListener("keydown", llPlaylistPickerKey, true);
-  r.addEventListener("click", (m) => {
-    if (m.target === r) llClosePlaylistPicker();
+  r.addEventListener("click", (p) => {
+    if (p.target === r) llClosePlaylistPicker();
   });
   s.addEventListener("click", llClosePlaylistPicker);
-  o.addEventListener("input", () => u(o.value));
-  h();
+  o.addEventListener("input", () => N(o.value));
+  l.addEventListener("click", E);
+  R();
+  F();
   requestAnimationFrame(() => o.focus());
 }
 function llMaybeShowStarPrompt() {
@@ -433,7 +673,23 @@ function Pm(){let t=document.createElement("div");t.className="liquid-lyrics-con
         <div class="ll-sidebar-mini-lines"></div>
       </div>
     </div>
-  `;let e=t.querySelector(".ll-sidebar-header-main"),i=t.querySelector(".ll-sidebar-collapse-btn"),r=t.querySelector(".ll-sidebar-expand-toggle"),n=t.querySelector(".ll-sidebar-roman-toggle"),a=t.querySelector(".ll-sidebar-fullscreen-toggle"),o=t.querySelector(".ll-sidebar-open-toggle"),s=()=>{if(t.classList.contains("ll-expanded"))return;let c=!t.classList.contains("collapsed");localStorage.setItem(Fa,String(c)),Ba(t),Y()};e?.addEventListener("click",s),i?.addEventListener("click",s),r?.addEventListener("click",c=>{c.stopPropagation();let u=!t.classList.contains("ll-expanded");localStorage.setItem(gd,String(u)),u&&t.classList.contains("collapsed")&&(localStorage.setItem(Fa,"false"),Ba(t));let h=t.getBoundingClientRect();fd(t),pg(t,h),Y(),requestAnimationFrame(()=>F?.recenter())}),n?.addEventListener("click",c=>{c.stopPropagation(),Ni(n,F?.language??null)}),a?.addEventListener("click",c=>{c.stopPropagation(),Jc(!1)}),o?.addEventListener("click",c=>{c.stopPropagation(),Nr()}),i&&O(i,"Toggle mini lyrics"),r&&O(r,"Expand card"),n&&O(n,"Romanization"),a&&O(a,"Fullscreen"),o&&O(o,"Open Liquid Lyrics Revival");let l=t.querySelector(".ll-sidebar-mini-viewport"),d=t.querySelector(".ll-sidebar-mini-lines");return F?.destroy(),F=new qe({container:d,scroller:l,variant:"sidebar",onRomanizationAvailability:()=>xi(t)}),ud||(ud=!0,window.addEventListener(Ot,()=>{jr(!B()),se&&xi(se)}),window.addEventListener(St,()=>Y()),window.addEventListener(ne,()=>{Va(),Y()})),Ba(t),fd(t),lt(t),bg(),vg(),zt?(F.setLyrics(zt),jr(!B())):$r(Nt,wi),Y(),t}function Da(t,e="No lyrics available",i=!1){let r=Wr();ft(r.querySelector(".ll-sidebar-roman-toggle")),Nt=t?"Live lyrics":e,F?.setLyrics(t),!t||!F?.hasLyrics?(zt=null,wi=i,$r(Nt,i)):(zt=t,wi=!1,jr(!B())),xi(r),Y()}function yd(t){Nt=t,zt=null,wi=!1;let e=se;e&&(F?.setLyrics(null),$r(t),xi(e),Y())}function Y(){let t=se;if(!t)return;lt(t);let e=B();t.classList.toggle("ll-hidden",e),t.classList.contains("ll-expanded")&&(ja(t),wd(t)),t.classList.toggle("ll-hide-credits",!C().pageShowCredits);let i=te(F?.language??null);t.dataset.romanized=String(i!==null&&Ue(i)),xi(t);let r=t.classList.contains("collapsed"),n=!e&&!r&&t.isConnected&&!xe();F?.setEnabled(n),oe?.setEnabled(!Xc()&&!xe()),n&&i!==null&&!bd&&jr(!0),(e||r)&&ft(t.querySelector(".ll-sidebar-roman-toggle"))}function Ua(){lt(),Va()}function Va(){let e=C().npvBackground?cg():null;if(!e){oe?.el.parentElement?.classList.remove(za),oe?.destroy(),oe=null;return}oe||(oe=new nt("sidebar")),oe.el.parentElement!==e&&(oe.el.parentElement?.classList.remove(za),e.appendChild(oe.el)),e.classList.add(za),oe.setCover(vd()),oe.apply()}function cg(){let t=document.querySelector(at),e=t?.querySelector(Cc);if(!t||!e)return null;let i=e;for(;i&&i.parentElement!==t;)i=i.parentElement;return i}function vd(){let t=Spicetify.Player?.data?.item,e=t?.metadata??{},i=String(e.image_xlarge_url||e.image_large_url||e.image_url||t?.album?.images?.[0]?.url||"");return(i.startsWith("spotify:image:")?i.replace("spotify:image:","https://i.scdn.co/image/"):i).replace(/ab67616d00001e02|ab67616d00004851/g,"ab67616d0000b273")}function jr(t){if(!F)return;let e=te(F.language);F.setRomanized(e,t),bd=t||e===null}function $r(t,e=!1){if(!F)return;if(!e&&Qt(t)){F.container.replaceChildren(rr("sidebar",F.container,F.scroller)),F.resetScroll();return}let i=nr({className:"ll-sidebar-mini-empty",iconClassName:"ll-empty-icon ll-sidebar-empty-icon",messageClassName:"ll-sidebar-mini-empty-text",buttonClassName:"ll-sidebar-mini-create-btn",message:t,showMessage:!0,allowCreate:e,onCreate:()=>ri()});F.container.replaceChildren(i),F.resetScroll()}function xi(t){let e=t.querySelector(".ll-sidebar-roman-toggle");if(!e)return;let i=F?.hasRomanization??!1,r=te(F?.language??null),n=i&&r!==null;e.hidden=!i,e.disabled=!i,e.classList.toggle("active",n),e.setAttribute("aria-pressed",String(n)),i||ft(e);let a=r==="furigana"?"furigana":"roman";e.dataset.icon!==a&&(e.dataset.icon=a,e.innerHTML=It[a]);let o=r?`Romanization: ${ut[r].label}`:"Romanization";e.dataset.tooltip=o,e.setAttribute("aria-label",o)}function Ba(t){let e=localStorage.getItem(Fa)==="true";t.classList.toggle("collapsed",e),t.querySelector(".ll-sidebar-header-main")?.setAttribute("aria-expanded",String(!e))}function fd(t){let e=localStorage.getItem(gd)==="true";t.classList.toggle("ll-expanded",e),e?dg(t):ug(t),wd(t),e?hg(t):xd();let i=t.querySelector(".ll-sidebar-collapse-btn");i&&(i.hidden=e,i.disabled=e),t.querySelector(".ll-sidebar-header-main")?.setAttribute("aria-disabled",String(e));let r=t.querySelector(".ll-sidebar-expand-toggle");if(r){let n=e?"collapse":"expand";r.dataset.icon!==n&&(r.dataset.icon=n,r.innerHTML=It[n]);let a=e?"Shrink card":"Expand card";r.dataset.tooltip=a,r.setAttribute("aria-label",a),r.classList.toggle("active",e),r.setAttribute("aria-pressed",String(e))}e?ja(t):t.style.removeProperty("--ll-card-expanded-height"),!zt&&Qt(Nt)&&$r(Nt,wi)}function wd(t){if(!t.classList.contains("ll-expanded")){ke?.destroy(),ke=null;return}ke||(ke=new nt("panel","kawarp")),ke.el.parentElement!==t&&t.insertBefore(ke.el,t.firstChild),ke.setCover(vd()),ke.apply(),ke.setEnabled(!B()&&!xe())}function dg(t){t.parentElement!==document.body&&(Be||(Be=document.createComment("liquid-lyrics-card-slot")),t.parentNode?.insertBefore(Be,t),document.body.appendChild(t))}function ug(t){Be?.parentNode&&(Be.parentNode.insertBefore(t,Be),Be.remove()),Be=null}function ja(t){let e=document.querySelector(at);if(!e||!t.isConnected)return;let i=e.getBoundingClientRect(),r=8;t.style.setProperty("--ll-card-fs-top",`${Math.round(i.top+r)}px`),t.style.setProperty("--ll-card-fs-left",`${Math.round(i.left+r)}px`),t.style.setProperty("--ll-card-fs-width",`${Math.round(i.width-r*2)}px`),t.style.setProperty("--ll-card-fs-height",`${Math.round(i.height-r*2)}px`)}function hg(t){let e=document.querySelector(at);e&&(xd(),Vr=new ResizeObserver(()=>{t.classList.contains("ll-expanded")&&ja(t)}),Vr.observe(e))}function xd(){Vr?.disconnect(),Vr=null}function pg(t,e){if(typeof t.animate!="function")return;let i=t.getBoundingClientRect(),r=e.left-i.left,n=e.top-i.top,a=i.width>0?e.width/i.width:1,o=i.height>0?e.height/i.height:1;if(Math.abs(r)<1&&Math.abs(n)<1&&Math.abs(a-1)<.01&&Math.abs(o-1)<.01)return;t.classList.add("ll-card-flipping"),t.animate([{transformOrigin:"top left",transform:`translate(${r}px, ${n}px) scale(${a}, ${o})`},{transformOrigin:"top left",transform:"none"}],{duration:520,easing:"cubic-bezier(0.34, 1.32, 0.64, 1)"}).finished.catch(()=>{}).finally(()=>t.classList.remove("ll-card-flipping"))}function lt(t=se){if(!t||t.classList.contains("ll-expanded"))return!1;kd();let e=fg(t);return e?mg(t,e)?!1:(e.parent.insertBefore(t,e.before),!0):(t.parentElement?.matches(at)&&t.remove(),!1)}function fg(t){let e=gg();if(!e)return null;let i=e.querySelector(Sr),r=i&&md(e,i);if(r)return{parent:e,before:r};let n=e.querySelector(ha),a=n&&md(e,n);if(!a)return{parent:e,before:e.firstElementChild===t?t:e.firstElementChild};let o=a.nextElementSibling;return{parent:e,before:o===t?t.nextElementSibling:o}}function mg(t,e){return t.parentElement===e.parent&&(e.before===t||t.nextElementSibling===e.before)}function md(t,e){let i=e;for(;i&&i.parentElement!==t;)i=i.parentElement;return i}function gg(){return vi?.isConnected||(vi=document.querySelector(`:is(${at}) ${ua}`)??document.querySelector(ua)),vi}function kd(){document.querySelectorAll(`#${Oa}`).forEach(t=>{t!==se&&t.remove()})}function bg(){Pa||(Pa=new MutationObserver(t=>{Ur||Dr(t)||yg()}),Pa.observe(document.body,{childList:!0,subtree:!0}),Wa())}function yg(){Ur||(Ur=!0,setTimeout(()=>{Ur=!1,Wa();let t=se;t&&(t.classList.contains("ll-expanded")||lt(t)&&Y())},lg))}function vg(){hd||(hd=setInterval(()=>{Wa(),lt(),Va(),Y()},1e3))}function Wa(){if(!!document.querySelector(_c)){Ha=!0;return}Ha&&(Ha=!1,wg())}function wg(){pd.forEach(t=>clearTimeout(t)),pd=[80,260,620,1100].map(t=>setTimeout(()=>{let e=Wr();vi=null,lt(e),Y()},t))}var Td=`/* ==========================================================================\r
+  `;let e=t.querySelector(".ll-sidebar-header-main"),i=t.querySelector(".ll-sidebar-collapse-btn"),r=t.querySelector(".ll-sidebar-expand-toggle"),n=t.querySelector(".ll-sidebar-roman-toggle"),a=t.querySelector(".ll-sidebar-fullscreen-toggle"),o=t.querySelector(".ll-sidebar-open-toggle"),s=()=>{if(t.classList.contains("ll-expanded"))return;let c=!t.classList.contains("collapsed");localStorage.setItem(Fa,String(c)),Ba(t),Y()};e?.addEventListener("click",s),i?.addEventListener("click",s),r?.addEventListener("click",c=>{c.stopPropagation();let u=!t.classList.contains("ll-expanded");localStorage.setItem(gd,String(u)),u&&t.classList.contains("collapsed")&&(localStorage.setItem(Fa,"false"),Ba(t));let h=t.getBoundingClientRect();fd(t),pg(t,h),Y(),requestAnimationFrame(()=>F?.recenter())}),n?.addEventListener("click",c=>{c.stopPropagation(),Ni(n,F?.language??null)}),a?.addEventListener("click",c=>{c.stopPropagation(),Jc(!1)}),o?.addEventListener("click",c=>{c.stopPropagation(),Nr()}),i&&O(i,"Toggle mini lyrics"),r&&O(r,"Expand card"),n&&O(n,"Romanization"),a&&O(a,"Fullscreen"),o&&O(o,"Open Liquid Lyrics Revival");let l=t.querySelector(".ll-sidebar-mini-viewport"),d=t.querySelector(".ll-sidebar-mini-lines");return F?.destroy(),F=new qe({container:d,scroller:l,variant:"sidebar",onRomanizationAvailability:()=>xi(t)}),ud||(ud=!0,window.addEventListener(Ot,()=>{jr(!B()),se&&xi(se)}),window.addEventListener(St,()=>Y()),window.addEventListener(ne,()=>{Va(),Y()})),Ba(t),fd(t),lt(t),bg(),vg(),zt?(F.setLyrics(zt),jr(!B())):$r(Nt,wi),Y(),t}function Da(t,e="No lyrics available",i=!1){let r=Wr();ft(r.querySelector(".ll-sidebar-roman-toggle")),Nt=t?"Live lyrics":e,F?.setLyrics(t),!t||!F?.hasLyrics?(zt=null,wi=i,$r(Nt,i)):(zt=t,wi=!1,jr(!B())),xi(r),Y()}function yd(t){Nt=t,zt=null,wi=!1;let e=se;e&&(F?.setLyrics(null),$r(t),xi(e),Y())}function Y(){let t=se;if(!t)return;lt(t);let e=B();t.classList.toggle("ll-hidden",e),t.classList.contains("ll-expanded")&&(ja(t),wd(t)),t.classList.toggle("ll-hide-credits",!C().pageShowCredits);let i=te(F?.language??null);t.dataset.romanized=String(i!==null&&Ue(i)),xi(t);let r=t.classList.contains("collapsed"),n=!e&&!r&&t.isConnected&&!xe();F?.setEnabled(n),oe?.setEnabled(!Xc()&&!xe()),n&&i!==null&&!bd&&jr(!0),(e||r)&&ft(t.querySelector(".ll-sidebar-roman-toggle"))}function Ua(){lt(),Va()}function Va(){let e=C().npvBackground?cg():null;if(!e){oe?.el.parentElement?.classList.remove(za),oe?.destroy(),oe=null;return}oe||(oe=new nt("sidebar")),oe.el.parentElement!==e&&(oe.el.parentElement?.classList.remove(za),e.appendChild(oe.el)),e.classList.add(za),oe.setCover(vd()),oe.apply()}function cg(){let t=document.querySelector(at),e=t?.querySelector(Cc);if(!t||!e)return null;let i=e;for(;i&&i.parentElement!==t;)i=i.parentElement;return i}function vd(){let t=Spicetify.Player?.data?.item,e=t?.metadata??{},i=String(e.image_xlarge_url||e.image_large_url||e.image_url||t?.album?.images?.[0]?.url||"");return(i.startsWith("spotify:image:")?i.replace("spotify:image:","https://i.scdn.co/image/"):i).replace(/ab67616d00001e02|ab67616d00004851/g,"ab67616d0000b273")}function jr(t){if(!F)return;let e=te(F.language);F.setRomanized(e,t),bd=t||e===null}function $r(t,e=!1){if(!F)return;if(!e&&Qt(t)){F.container.replaceChildren(rr("sidebar",F.container,F.scroller)),F.resetScroll();return}let i=nr({className:"ll-sidebar-mini-empty",iconClassName:"ll-empty-icon ll-sidebar-empty-icon",messageClassName:"ll-sidebar-mini-empty-text",buttonClassName:"ll-sidebar-mini-create-btn",message:t,showMessage:!0,allowCreate:e,onCreate:()=>ri()});F.container.replaceChildren(i),F.resetScroll()}function xi(t){let e=t.querySelector(".ll-sidebar-roman-toggle");if(!e)return;let i=F?.hasRomanization??!1,r=te(F?.language??null),n=i&&r!==null;e.hidden=!i,e.disabled=!i,e.classList.toggle("active",n),e.setAttribute("aria-pressed",String(n)),i||ft(e);let a=r==="furigana"?"furigana":"roman";e.dataset.icon!==a&&(e.dataset.icon=a,e.innerHTML=It[a]);let o=r?`Romanization: ${ut[r].label}`:"Romanization";e.dataset.tooltip=o,e.setAttribute("aria-label",o)}function Ba(t){let e=localStorage.getItem(Fa)==="true";t.classList.toggle("collapsed",e),t.querySelector(".ll-sidebar-header-main")?.setAttribute("aria-expanded",String(!e))}function fd(t){let e=localStorage.getItem(gd)==="true";t.classList.toggle("ll-expanded",e),e?dg(t):ug(t),wd(t),e?hg(t):xd();let i=t.querySelector(".ll-sidebar-collapse-btn");i&&(i.hidden=e,i.disabled=e),t.querySelector(".ll-sidebar-header-main")?.setAttribute("aria-disabled",String(e));let r=t.querySelector(".ll-sidebar-expand-toggle");if(r){let n=e?"collapse":"expand";r.dataset.icon!==n&&(r.dataset.icon=n,r.innerHTML=It[n]);let a=e?"Shrink card":"Expand card";r.dataset.tooltip=a,r.setAttribute("aria-label",a),r.classList.toggle("active",e),r.setAttribute("aria-pressed",String(e))}e?ja(t):t.style.removeProperty("--ll-card-expanded-height"),!zt&&Qt(Nt)&&$r(Nt,wi)}function wd(t){if(!t.classList.contains("ll-expanded")){ke?.destroy(),ke=null;return}ke||(ke=new nt("panel","kawarp")),ke.el.parentElement!==t&&t.insertBefore(ke.el,t.firstChild),ke.setCover(vd()),ke.apply(),ke.setEnabled(!B()&&!xe())}function dg(t){t.parentElement!==document.body&&(Be||(Be=document.createComment("liquid-lyrics-card-slot")),t.parentNode?.insertBefore(Be,t),document.body.appendChild(t))}function ug(t){Be?.parentNode&&(Be.parentNode.insertBefore(t,Be),Be.remove()),Be=null}function ja(t){let e=document.querySelector(at);if(!e||!t.isConnected)return;let i=e.getBoundingClientRect(),r=8;t.style.setProperty("--ll-card-fs-top",`${Math.round(i.top+r)}px`),t.style.setProperty("--ll-card-fs-left",`${Math.round(i.left+r)}px`),t.style.setProperty("--ll-card-fs-width",`${Math.round(i.width-r*2)}px`),t.style.setProperty("--ll-card-fs-height",`${Math.round(i.height-r*2)}px`)}function hg(t){let e=document.querySelector(at);e&&(xd(),Vr=new ResizeObserver(()=>{t.classList.contains("ll-expanded")&&ja(t)}),Vr.observe(e))}function xd(){Vr?.disconnect(),Vr=null}function pg(t,e){if(typeof t.animate!="function")return;let i=t.getBoundingClientRect(),r=e.left-i.left,n=e.top-i.top,a=i.width>0?e.width/i.width:1,o=i.height>0?e.height/i.height:1;if(Math.abs(r)<1&&Math.abs(n)<1&&Math.abs(a-1)<.01&&Math.abs(o-1)<.01)return;t.classList.add("ll-card-flipping"),t.animate([{transformOrigin:"top left",transform:`translate(${r}px, ${n}px) scale(${a}, ${o})`},{transformOrigin:"top left",transform:"none"}],{duration:520,easing:"cubic-bezier(0.34, 1.32, 0.64, 1)"}).finished.catch(()=>{}).finally(()=>t.classList.remove("ll-card-flipping"))}function lt(t=se){if(!t||t.classList.contains("ll-expanded"))return!1;kd();let e=fg(t);return e?mg(t,e)?!1:(e.parent.insertBefore(t,e.before),!0):(t.parentElement?.matches(at)&&t.remove(),!1)}function fg(t){
+  let e=gg();
+  if(!e)return null;
+  let i=e.querySelector(Sr);
+  if(i&&i.parentElement)return{parent:i.parentElement,before:i};
+  let n=e.querySelector(ha);
+  if(n&&n.parentElement)return{parent:n.parentElement,before:n};
+  let a=e.querySelector(".bl1InWV_jfGCXZVygaOG")||e.querySelector(".main-nowPlayingView-panel");
+  if(a&&a!==t){let o=a.firstElementChild;return{parent:a,before:o===t?t.nextElementSibling:o}}
+  if(e===t)return null;
+  let o=e.firstElementChild;
+  return{parent:e,before:o===t?t.nextElementSibling:o}
+}
+function mg(t,e){return t.parentElement===e.parent&&(e.before===t||t.nextElementSibling===e.before)}function md(t,e){let i=e;for(;i&&i.parentElement!==t;)i=i.parentElement;return i}function gg(){
+  return document.querySelector("[data-npv-root]")||document.querySelector(ua)||null
+}
+function kd(){document.querySelectorAll(`#${Oa}`).forEach(t=>{t!==se&&t.remove()})}function bg(){Pa||(Pa=new MutationObserver(t=>{Ur||Dr(t)||yg()}),Pa.observe(document.body,{childList:!0,subtree:!0}),Wa())}function yg(){Ur||(Ur=!0,setTimeout(()=>{Ur=!1,Wa();let t=se;t&&(t.classList.contains("ll-expanded")||lt(t)&&Y())},lg))}function vg(){hd||(hd=setInterval(()=>{Wa(),lt(),Va(),Y()},1e3))}function Wa(){if(!!document.querySelector(_c)){Ha=!0;return}Ha&&(Ha=!1,wg())}function wg(){pd.forEach(t=>clearTimeout(t)),pd=[80,260,620,1100].map(t=>setTimeout(()=>{let e=Wr();vi=null,lt(e),Y()},t))}var Td=`/* ==========================================================================\r
    Liquid Lyrics Revival\r
    --------------------------------------------------------------------------\r
    1. Registered properties & design tokens\r
@@ -8407,4 +8663,4 @@ function Pm(){let t=document.createElement("div");t.className="liquid-lyrics-con
     transition-duration: 1ms;\r
   }\r
 }\r
-/* --- 12. Fullscreen extras ------------------------------------------------------ */\r\r\n\r\r\n/* Volume and add-to-playlist only make sense in the immersive views; both stay\r\r\n   in the pill so the transport row keeps its layout. */\r\r\n.ll-fs-only {\r\r\n  display: none !important;\r\r\n}\r\r\n\r\r\n.liquid-lyrics-panel:fullscreen .ll-fs-only,\r\r\n.liquid-lyrics-panel.ll-fullscreen-mode .ll-fs-only {\r\r\n  display: inline-flex !important;\r\r\n}\r\r\n\r\r\n.ll-volume-control {\r\r\n  display: none;\r\r\n  align-items: center;\r\r\n  gap: 6px;\r\r\n  flex: 0 0 auto;\r\r\n  padding-left: 8px;\r\r\n  border-left: 1px solid rgba(255, 255, 255, 0.16);\r\r\n}\r\r\n\r\r\n.ll-volume-btn {\r\r\n  width: 32px;\r\r\n  height: 32px;\r\r\n}\r\r\n\r\r\n.ll-volume-btn .ll-vol-off {\r\r\n  display: none;\r\r\n}\r\r\n\r\r\n.ll-volume-btn.ll-muted .ll-vol-on {\r\r\n  display: none;\r\r\n}\r\r\n\r\r\n.ll-volume-btn.ll-muted .ll-vol-off {\r\r\n  display: inline-flex;\r\r\n}\r\r\n\r\r\n.ll-volume-slider {\r\r\n  -webkit-appearance: none;\r\r\n  appearance: none;\r\r\n  width: 88px;\r\r\n  height: 4px;\r\r\n  margin: 0;\r\r\n  border-radius: 999px;\r\r\n  background: rgba(255, 255, 255, 0.26);\r\r\n  outline: none;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-volume-slider::-webkit-slider-thumb {\r\r\n  -webkit-appearance: none;\r\r\n  width: 12px;\r\r\n  height: 12px;\r\r\n  border: 0;\r\r\n  border-radius: 50%;\r\r\n  background: #fff;\r\r\n  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);\r\r\n}\r\r\n\r\r\n.ll-volume-slider::-moz-range-thumb {\r\r\n  width: 12px;\r\r\n  height: 12px;\r\r\n  border: 0;\r\r\n  border-radius: 50%;\r\r\n  background: #fff;\r\r\n  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);\r\r\n}\r\r\n\r\r\n.liquid-lyrics-panel[data-control-position="left"] .ll-volume-control,\r\r\n.liquid-lyrics-panel[data-control-position="right"] .ll-volume-control {\r\r\n  flex-direction: column;\r\r\n  padding-left: 0;\r\r\n  padding-top: 8px;\r\r\n  border-left: 0;\r\r\n  border-top: 1px solid rgba(255, 255, 255, 0.16);\r\r\n}\r\r\n\r\r\n.liquid-lyrics-panel[data-control-position="left"] .ll-volume-slider,\r\r\n.liquid-lyrics-panel[data-control-position="right"] .ll-volume-slider {\r\r\n  writing-mode: vertical-lr;\r\r\n  direction: rtl;\r\r\n  width: 4px;\r\r\n  height: 70px;\r\r\n}\r\r\n\r\r\n.ll-playlist-picker {\r\r\n  position: fixed;\r\r\n  inset: 0;\r\r\n  z-index: 2147483500;\r\r\n  display: flex;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n  padding: 24px;\r\r\n  background: rgba(6, 6, 10, 0.55);\r\r\n  opacity: 0;\r\r\n  transition: opacity 180ms ease;\r\r\n}\r\r\n\r\r\n.ll-playlist-picker.visible {\r\r\n  opacity: 1;\r\r\n}\r\r\n\r\r\n.ll-playlist-picker-shell {\r\r\n  width: min(420px, 92vw);\r\r\n  max-height: min(70vh, 620px);\r\r\n  display: flex;\r\r\n  flex-direction: column;\r\r\n  padding: 18px;\r\r\n  border-radius: 20px;\r\r\n  color: #fff;\r\r\n  background: rgba(20, 20, 26, 0.72);\r\r\n  backdrop-filter: var(--liquid-lyrics-surface-backdrop, blur(18px) saturate(1.2));\r\r\n  -webkit-backdrop-filter: var(--liquid-lyrics-surface-backdrop, blur(18px) saturate(1.2));\r\r\n  box-shadow: var(--liquid-lyrics-surface-shadow, 0 20px 60px rgba(0, 0, 0, 0.5)), 0 30px 80px rgba(0, 0, 0, 0.55);\r\r\n}\r\r\n\r\r\n.ll-playlist-picker-head {\r\r\n  display: flex;\r\r\n  align-items: center;\r\r\n  justify-content: space-between;\r\r\n  gap: 12px;\r\r\n  margin-bottom: 12px;\r\r\n}\r\r\n\r\r\n.ll-playlist-picker-head h3 {\r\r\n  margin: 0;\r\r\n  font-size: 16px;\r\r\n  font-weight: 800;\r\r\n  letter-spacing: 0.2px;\r\r\n}\r\r\n\r\r\n.ll-playlist-close {\r\r\n  width: 30px;\r\r\n  height: 30px;\r\r\n  display: inline-flex;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n  padding: 0;\r\r\n  border: 0;\r\r\n  border-radius: 9px;\r\r\n  color: rgba(255, 255, 255, 0.72);\r\r\n  background: transparent;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-playlist-close:hover {\r\r\n  color: #fff;\r\r\n  background: rgba(255, 255, 255, 0.1);\r\r\n}\r\r\n\r\r\n.ll-playlist-close svg {\r\r\n  width: 16px;\r\r\n  height: 16px;\r\r\n  fill: none;\r\r\n  stroke: currentColor;\r\r\n  stroke-width: 2;\r\r\n  stroke-linecap: round;\r\r\n}\r\r\n\r\r\n.ll-playlist-search {\r\r\n  width: 100%;\r\r\n  height: 38px;\r\r\n  padding: 0 12px;\r\r\n  border: 1px solid rgba(255, 255, 255, 0.14);\r\r\n  border-radius: 10px;\r\r\n  color: #fff;\r\r\n  background: rgba(255, 255, 255, 0.06);\r\r\n  outline: none;\r\r\n  font: inherit;\r\r\n  font-size: 13px;\r\r\n}\r\r\n\r\r\n.ll-playlist-search:focus {\r\r\n  border-color: rgba(255, 255, 255, 0.34);\r\r\n}\r\r\n\r\r\n.ll-playlist-list {\r\r\n  display: flex;\r\r\n  flex-direction: column;\r\r\n  gap: 4px;\r\r\n  overflow: auto;\r\r\n  min-height: 0;\r\r\n  margin-top: 8px;\r\r\n  padding-right: 4px;\r\r\n}\r\r\n\r\r\n.ll-playlist-item {\r\r\n  display: flex;\r\r\n  flex-direction: column;\r\r\n  align-items: flex-start;\r\r\n  gap: 2px;\r\r\n  width: 100%;\r\r\n  padding: 9px 10px;\r\r\n  border: 0;\r\r\n  border-radius: 10px;\r\r\n  color: #fff;\r\r\n  background: transparent;\r\r\n  text-align: left;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-playlist-item:hover,\r\r\n.ll-playlist-item:focus-visible {\r\r\n  background: rgba(255, 255, 255, 0.09);\r\r\n  outline: none;\r\r\n}\r\r\n\r\r\n.ll-playlist-item[disabled] {\r\r\n  opacity: 0.5;\r\r\n  cursor: default;\r\r\n}\r\r\n\r\r\n.ll-playlist-name {\r\r\n  font-size: 13px;\r\r\n  font-weight: 700;\r\r\n}\r\r\n\r\r\n.ll-playlist-owner {\r\r\n  font-size: 11px;\r\r\n  color: rgba(255, 255, 255, 0.55);\r\r\n}\r\r\n\r\r\n.ll-playlist-status {\r\r\n  margin: 12px 0 0;\r\r\n  font-size: 12px;\r\r\n  color: rgba(255, 255, 255, 0.6);\r\r\n  text-align: center;\r\r\n}\r\r\n\r\r\n.ll-star-prompt {\r\r\n  position: fixed;\r\r\n  right: 24px;\r\r\n  bottom: 24px;\r\r\n  z-index: 2147483600;\r\r\n  width: min(340px, calc(100vw - 32px));\r\r\n  display: flex;\r\r\n  gap: 10px;\r\r\n  padding: 16px;\r\r\n  border-radius: 18px;\r\r\n  color: #fff;\r\r\n  background: rgba(18, 18, 24, 0.86);\r\r\n  backdrop-filter: var(--liquid-lyrics-surface-backdrop, blur(18px) saturate(1.2));\r\r\n  -webkit-backdrop-filter: var(--liquid-lyrics-surface-backdrop, blur(18px) saturate(1.2));\r\r\n  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);\r\r\n  opacity: 0;\r\r\n  transform: translateY(12px);\r\r\n  transition: opacity 220ms ease, transform 220ms ease;\r\r\n  pointer-events: none;\r\r\n}\r\r\n\r\r\n.ll-star-prompt.visible {\r\r\n  opacity: 1;\r\r\n  transform: translateY(0);\r\r\n  pointer-events: auto;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-body {\r\r\n  min-width: 0;\r\r\n  flex: 1;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-title {\r\r\n  font-size: 14px;\r\r\n  font-weight: 800;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-text {\r\r\n  margin-top: 4px;\r\r\n  font-size: 12px;\r\r\n  line-height: 1.45;\r\r\n  color: rgba(255, 255, 255, 0.68);\r\r\n}\r\r\n\r\r\n.ll-star-prompt-actions {\r\r\n  display: flex;\r\r\n  gap: 8px;\r\r\n  margin-top: 12px;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-actions button {\r\r\n  height: 32px;\r\r\n  padding: 0 12px;\r\r\n  border: 0;\r\r\n  border-radius: 9px;\r\r\n  font: inherit;\r\r\n  font-size: 12px;\r\r\n  font-weight: 700;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-later {\r\r\n  color: rgba(255, 255, 255, 0.72);\r\r\n  background: rgba(255, 255, 255, 0.08);\r\r\n}\r\r\n\r\r\n.ll-star-prompt-star {\r\r\n  color: #101014;\r\r\n  background: #fff;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-close {\r\r\n  width: 24px;\r\r\n  height: 24px;\r\r\n  flex: 0 0 auto;\r\r\n  display: inline-flex;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n  padding: 0;\r\r\n  border: 0;\r\r\n  border-radius: 7px;\r\r\n  color: rgba(255, 255, 255, 0.62);\r\r\n  background: transparent;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-close:hover {\r\r\n  color: #fff;\r\r\n  background: rgba(255, 255, 255, 0.1);\r\r\n}\r\r\n\r\r\n.ll-star-prompt-close svg {\r\r\n  width: 15px;\r\r\n  height: 15px;\r\r\n  fill: none;\r\r\n  stroke: currentColor;\r\r\n  stroke-width: 2;\r\r\n  stroke-linecap: round;\r\r\n}\r\r\n`;function Sd(){let t="liquid-lyrics-styles";if(document.getElementById(t))return;let e=document.createElement("style");e.id=t,e.textContent=Td,document.head.appendChild(e)}var kg=Rc,Ld=!1;function Ed(){Ld||(Ld=!0,document.addEventListener("click",t=>{C().spotifyLyricsButton!=="override"||!t.target?.closest?.(kg)||(t.preventDefault(),t.stopImmediatePropagation(),Pr())},!0))}var Gr="ll-theme-adopted",Tg="ll-liquify-glass",Sg="glass-filter--r1-7",Cd="blur(32px)",Ad=Mc,Lg="var(--liquid-lyrics-accent-outline)",Eg=350,Cg=1500,$a=null,Ga=0,Ka="",Yr=0,qd=0,Kr=null;function Rd(){Xa();let t=0;Ga=window.setInterval(()=>{t++,Xa(),(t>40||document.querySelector(Ad))&&(window.clearInterval(Ga),Ga=0)},400),$a||($a=new MutationObserver(e=>{Yr||Dr(e)||Mg()}),$a.observe(document.body,{childList:!0,subtree:!0}))}function Mg(){if(Yr)return;let t=performance.now()-qd,e=Math.max(Eg,Cg-t);Yr=window.setTimeout(()=>{Yr=0,Xa()},e)}function Xa(){qd=performance.now();let t=document.documentElement,e=document.getElementById(Sg)!==null;if(t.classList.toggle(Tg,e),_g(e)){if(t.classList.contains(Gr)){t.classList.remove(Gr);for(let h of Ag)t.style.removeProperty(h);Ka=""}return}let i=qg(),r=i?getComputedStyle(i):null,n=Oe(r?.boxShadow),a=Oe(r?.backdropFilter)??Oe(r?.webkitBackdropFilter),o=Oe(r?.backgroundColor),s=r?Ig(r.borderRadius):void 0,l=n?void 0:_d(r),d=`${n}|${l}|${a}|${o}|${s}`;if(d===Ka&&t.classList.contains(Gr))return;Ka=d,t.classList.add(Gr);let c=(h,p)=>t.style.setProperty(h,p),u=n??l??Lg;c("--liquid-lyrics-surface-shadow",u),c("--liquid-lyrics-song-card-shadow",u),c("--liquid-lyrics-rim-shadow",u),c("--liquid-lyrics-flat-rim",u),c("--liquid-lyrics-surface-backdrop",a??Cd),c("--liquid-lyrics-settings-backdrop",a??Cd),c("--ll-theme-card-bg",o??"transparent"),c("--ll-theme-card-radius",s??"20px")}var Ag=["--liquid-lyrics-surface-shadow","--liquid-lyrics-song-card-shadow","--liquid-lyrics-rim-shadow","--liquid-lyrics-flat-rim","--liquid-lyrics-surface-backdrop","--liquid-lyrics-settings-backdrop","--ll-theme-card-bg","--ll-theme-card-radius"];function qg(){return Kr?.isConnected||(Kr=Rg()),Kr}function Rg(){let t=Array.from(document.querySelectorAll(Ad)).filter(i=>!i.matches(Sr)),e=null;for(let i of t){if(e??(e=i),Md(i))return i;let r=i.getBoundingClientRect().width;for(let n of Array.from(i.children))if(!(n.getBoundingClientRect().width<r*.9)&&Md(n))return n}return e}function Md(t){let e=getComputedStyle(t);return!!(Oe(e.boxShadow)||_d(e)||Oe(e.backgroundColor)||Oe(e.borderRadius))}function _g(t){if(t)return!0;let e=getComputedStyle(document.documentElement);return Ya(e.getPropertyValue("--liquify-shadow"))||Ya(e.getPropertyValue("--glass-shadow"))||Ya(e.getPropertyValue("--glowify-shadow"))}function _d(t){if(!t)return;let e=Number.parseFloat(t.borderTopWidth||"0"),i=t.borderTopStyle,r=t.borderTopColor;if(!(!Number.isFinite(e)||e<=0)&&!(!i||i==="none"||i==="hidden")&&Oe(r))return`inset 0 0 0 ${e}px ${r}`}function Ya(t){let e=t.trim();return e!==""&&e!=="none"}function Oe(t){if(!t)return;let e=t.trim();if(!(e===""||e==="none"||e==="auto")&&!/^rgba\(\s*0,\s*0,\s*0,\s*0\s*\)$/.test(e)&&e!=="0px")return e}function Ig(t){if(!t)return;let e=t.trim();if(!(e===""||e==="none"||e==="auto"))return e}var Ng="--liquid-lyrics-accent-auto",zg=["VIBRANT","VIBRANT_NON_ALARMING","PROMINENT","LIGHT_VIBRANT","DESATURATED"];var Ja="",Id=!1;function Hd(){if(!Id){Id=!0,Nd();try{Spicetify.Player?.addEventListener?.("songchange",t=>void Nd(t?.data?.item))}catch{}}}async function Nd(t){let e=t??Spicetify.Player?.data?.item,i=e?.uri;if(!i||i===Ja)return;Ja=i;let r=await Hg(Pg(e))??await Bg(i);if(!r){Ja="";return}document.documentElement.style.setProperty(Ng,Fg(r))}function Pg(t){let e=t?.metadata?.image_url;return typeof e!="string"||!e?null:e.replace("spotify:image:","https://i.scdn.co/image/")}async function Hg(t){if(!t)return null;if(/^https?:/i.test(t)){let i=await zd(t,!0),r=i&&Pd(i);if(r)return r}let e=await zd(t,!1);return e?Pd(e):null}function zd(t,e){return new Promise(i=>{let r=new Image;e&&(r.crossOrigin="Anonymous"),r.onload=()=>i(r),r.onerror=()=>i(null),r.src=t})}function Pd(t){try{let e=Math.min(1,Math.sqrt(1e6/(t.width*t.height))),i=Math.max(1,Math.round(t.width*e)),r=Math.max(1,Math.round(t.height*e)),n=document.createElement("canvas");n.width=i,n.height=r;let a=n.getContext("2d",{willReadFrequently:!0});if(!a)return null;a.drawImage(t,0,0,i,r);let{data:o}=a.getImageData(0,0,i,r),s=0,l=0,d=0,c=0;for(let u=0;u<o.length;u+=4)s+=o[u],l+=o[u+1],d+=o[u+2],c++;return c?`rgb(${Math.round(s/c)},${Math.round(l/c)},${Math.round(d/c)})`:null}catch{return null}}async function Bg(t){try{let e=await Spicetify.colorExtractor?.(t);if(e)for(let i of zg){let r=e[i];if(typeof r=="string"&&r.trim())return r.trim()}}catch{}try{let e=await Spicetify.extractColorPreset?.(t),i=Array.isArray(e)?e[0]:e;for(let r of[i?.colorRaw,i?.colorLight,i?.colorDark]){let n=Og(r);if(n)return n}}catch{}return null}function Og(t){if(!t)return null;if(typeof t=="string")return Za(t)?t.trim():null;let e=t.hex??(typeof t.toCSS=="function"?t.toCSS():void 0)??(typeof t.toString=="function"?t.toString():void 0);return typeof e=="string"&&Za(e)?e.trim():null}function Fg(t){let e=Za(t);if(!e)return t;let{h:i,s:r,l:n}=Dg(e);return Ug({h:i,s:Math.min(1,r*1.35+.08),l:Math.min(.72,Math.max(.46,n*1.15))})}function Za(t){let e=/^#?([0-9a-f]{6})$/i.exec(t.trim());if(e){let r=Number.parseInt(e[1],16);return{r:r>>16&255,g:r>>8&255,b:r&255}}let i=t.match(/\d+(\.\d+)?/g);return i&&i.length>=3?{r:Number(i[0]),g:Number(i[1]),b:Number(i[2])}:null}function Dg({r:t,g:e,b:i}){let r=t/255,n=e/255,a=i/255,o=Math.max(r,n,a),s=Math.min(r,n,a),l=(o+s)/2,d=o-s;if(d===0)return{h:0,s:0,l};let c=l>.5?d/(2-o-s):d/(o+s),u;return o===r?u=(n-a)/d%6:o===n?u=(a-r)/d+2:u=(r-n)/d+4,u*=60,u<0&&(u+=360),{h:u,s:c,l}}function Ug({h:t,s:e,l:i}){return`hsl(${t.toFixed(1)} ${(e*100).toFixed(1)}% ${(i*100).toFixed(1)}%)`}async function Kg(){let t=window;if(t.__liquidLyricsLoaded){console.warn("[Liquid Lyrics Revival] Second instance detected \u2014 skipping initialization.");return}t.__liquidLyricsLoaded=!0,await Te(()=>Spicetify?.Player?.data&&Spicetify?.CosmosAsync),Sd(),qi(),Rd(),Hd(),gc(),Ed(),pl(),Rt(),Wr(),await Te(()=>document.querySelector(".main-nowPlayingBar-extraControls")).catch(()=>null),cd();let e=null,i=null,r="Loading lyrics...",n=0,a=Vd();async function o(){let p=Spicetify.Player.data;if(!p?.item?.uri)return;let f=p.item.uri,b=f.includes(":")?f.split(":")[2]:f;if(b===e){Ua(),Y();return}e=b,i=null,r="Loading lyrics...",Ua(),yd(r),B()&&_t(r),await s(b,p.item)}async function s(p,f){let b=++n,S=await Ei({id:p,uri:f.uri,data:{name:f.name}});if(!(b!==n||p!==e)){if(S.status==="success"&&S.data){i=S.data,r="",Da(S.data),B()&&Sa(S.data);return}i=null,r=S.status==="missing_lyrics"?"No lyrics available for this song":"Could not load lyrics",Da(null,r,!0),B()&&_t(r,!0)}}Spicetify.Player.addEventListener("songchange",()=>{o()}),window.addEventListener(rn,p=>{let f=Spicetify.Player.data,b=f?.item?.uri;if(!b)return;let S=b.includes(":")?b.split(":")[2]:b,m=p.detail??{};(m.trackUri||m.trackId)&&m.trackUri!==b&&m.trackId!==S||(i=null,s(S,f.item))});let l=(p=!1)=>{let f=Vd();!p&&f===a||(a=f,B()&&zr())};setInterval(()=>{l(),B()&&llSyncVolume()},250),document.addEventListener("click",p=>{if(!B())return;p.target?.closest?.('[data-testid="home-button"],button[aria-label="Home"]')&&zr()},!0);let d=Spicetify.Platform?.History;typeof d?.listen=="function"&&d.listen(()=>l(!0));let c=B(),u=new MutationObserver(()=>{let p=B();if(dd(),Y(),p&&!c&&e)if(i)Sa(i);else if(r&&r!=="Loading lyrics...")_t(r,!0);else{let f=Spicetify.Player.data;if(f?.item?.uri){let b=f.item.uri.includes(":")?f.item.uri.split(":")[2]:f.item.uri;_t("Loading lyrics..."),s(b,f.item)}}c=p}),h=document.getElementById("liquid-lyrics-panel");h&&u.observe(h,{attributes:!0,attributeFilter:["class"]}),Y(),o()}Kg(),window.setTimeout(()=>{llMaybeShowStarPrompt()},2500);function Vd(){let e=Spicetify.Platform?.History?.location??{},i=e.pathname||e.path||e.uri||"",r=e.key??"";return`${location.href}|${i}|${r}`}})();
+/* --- 12. Fullscreen extras ------------------------------------------------------ */\r\r\n\r\r\n/* Volume and add-to-playlist only make sense in the immersive views; both stay\r\r\n   in the pill so the transport row keeps its layout. */\r\r\n.ll-fs-only {\r\r\n  display: none !important;\r\r\n}\r\r\n\r\r\n.liquid-lyrics-panel:fullscreen .ll-fs-only,\r\r\n.liquid-lyrics-panel.ll-fullscreen-mode .ll-fs-only {\r\r\n  display: inline-flex !important;\r\r\n}\r\r\n\r\r\n.ll-volume-control {\r\r\n  display: none;\r\r\n  align-items: center;\r\r\n  gap: 6px;\r\r\n  flex: 0 0 auto;\r\r\n  padding-left: 8px;\r\r\n  border-left: 1px solid rgba(255, 255, 255, 0.16);\r\r\n}\r\r\n\r\r\n.ll-volume-btn {\r\r\n  width: 32px;\r\r\n  height: 32px;\r\r\n}\r\r\n\r\r\n.ll-volume-btn .ll-vol-off {\r\r\n  display: none;\r\r\n}\r\r\n\r\r\n.ll-volume-btn.ll-muted .ll-vol-on {\r\r\n  display: none;\r\r\n}\r\r\n\r\r\n.ll-volume-btn.ll-muted .ll-vol-off {\r\r\n  display: inline-flex;\r\r\n}\r\r\n\r\r\n.ll-volume-slider {\r\r\n  -webkit-appearance: none;\r\r\n  appearance: none;\r\r\n  width: 88px;\r\r\n  height: 4px;\r\r\n  margin: 0;\r\r\n  border-radius: 999px;\r\r\n  background: rgba(255, 255, 255, 0.26);\r\r\n  outline: none;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-volume-slider::-webkit-slider-thumb {\r\r\n  -webkit-appearance: none;\r\r\n  width: 12px;\r\r\n  height: 12px;\r\r\n  border: 0;\r\r\n  border-radius: 50%;\r\r\n  background: #fff;\r\r\n  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);\r\r\n}\r\r\n\r\r\n.ll-volume-slider::-moz-range-thumb {\r\r\n  width: 12px;\r\r\n  height: 12px;\r\r\n  border: 0;\r\r\n  border-radius: 50%;\r\r\n  background: #fff;\r\r\n  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);\r\r\n}\r\r\n\r\r\n.liquid-lyrics-panel[data-control-position="left"] .ll-volume-control,\r\r\n.liquid-lyrics-panel[data-control-position="right"] .ll-volume-control {\r\r\n  flex-direction: column;\r\r\n  padding-left: 0;\r\r\n  padding-top: 8px;\r\r\n  border-left: 0;\r\r\n  border-top: 1px solid rgba(255, 255, 255, 0.16);\r\r\n}\r\r\n\r\r\n.liquid-lyrics-panel[data-control-position="left"] .ll-volume-slider,\r\r\n.liquid-lyrics-panel[data-control-position="right"] .ll-volume-slider {\r\r\n  writing-mode: vertical-lr;\r\r\n  direction: rtl;\r\r\n  width: 4px;\r\r\n  height: 70px;\r\r\n}\r\r\n\r\r\n.ll-playlist-picker {\r\r\n  position: fixed;\r\r\n  inset: 0;\r\r\n  z-index: 2147483500;\r\r\n  display: flex;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n  padding: 24px;\r\r\n  background: rgba(6, 6, 10, 0.55);\r\r\n  opacity: 0;\r\r\n  transition: opacity 180ms ease;\r\r\n}\r\r\n\r\r\n.ll-playlist-picker.visible {\r\r\n  opacity: 1;\r\r\n}\r\r\n\r\r\n.ll-playlist-picker-shell {\r\r\n  width: min(420px, 92vw);\r\r\n  max-height: min(70vh, 620px);\r\r\n  display: flex;\r\r\n  flex-direction: column;\r\r\n  padding: 18px;\r\r\n  border-radius: 20px;\r\r\n  color: #fff;\r\r\n  background: rgba(20, 20, 26, 0.72);\r\r\n  backdrop-filter: var(--liquid-lyrics-surface-backdrop, blur(18px) saturate(1.2));\r\r\n  -webkit-backdrop-filter: var(--liquid-lyrics-surface-backdrop, blur(18px) saturate(1.2));\r\r\n  box-shadow: var(--liquid-lyrics-surface-shadow, 0 20px 60px rgba(0, 0, 0, 0.5)), 0 30px 80px rgba(0, 0, 0, 0.55);\r\r\n}\r\r\n\r\r\n.ll-playlist-picker-head {\r\r\n  display: flex;\r\r\n  align-items: center;\r\r\n  justify-content: space-between;\r\r\n  gap: 12px;\r\r\n  margin-bottom: 12px;\r\r\n}\r\r\n\r\r\n.ll-playlist-picker-head h3 {\r\r\n  margin: 0;\r\r\n  font-size: 16px;\r\r\n  font-weight: 800;\r\r\n  letter-spacing: 0.2px;\r\r\n}\r\r\n\r\r\n.ll-playlist-close {\r\r\n  width: 30px;\r\r\n  height: 30px;\r\r\n  display: inline-flex;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n  padding: 0;\r\r\n  border: 0;\r\r\n  border-radius: 9px;\r\r\n  color: rgba(255, 255, 255, 0.72);\r\r\n  background: transparent;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-playlist-close:hover {\r\r\n  color: #fff;\r\r\n  background: rgba(255, 255, 255, 0.1);\r\r\n}\r\r\n\r\r\n.ll-playlist-close svg {\r\r\n  width: 16px;\r\r\n  height: 16px;\r\r\n  fill: none;\r\r\n  stroke: currentColor;\r\r\n  stroke-width: 2;\r\r\n  stroke-linecap: round;\r\r\n}\r\r\n\r\r\n.ll-playlist-search {\r\r\n  width: 100%;\r\r\n  height: 38px;\r\r\n  padding: 0 12px;\r\r\n  border: 1px solid rgba(255, 255, 255, 0.14);\r\r\n  border-radius: 10px;\r\r\n  color: #fff;\r\r\n  background: rgba(255, 255, 255, 0.06);\r\r\n  outline: none;\r\r\n  font: inherit;\r\r\n  font-size: 13px;\r\r\n}\r\r\n\r\r\n.ll-playlist-search:focus {\r\r\n  border-color: rgba(255, 255, 255, 0.34);\r\r\n}\r\r\n\r\r\n.ll-playlist-list {\r\r\n  display: flex;\r\r\n  flex-direction: column;\r\r\n  gap: 4px;\r\r\n  overflow: auto;\r\r\n  min-height: 0;\r\r\n  margin-top: 8px;\r\r\n  padding-right: 4px;\r\r\n}\r\r\n\r\r\n.ll-playlist-item {\r\r\n  display: flex;\r\r\n  flex-direction: column;\r\r\n  align-items: flex-start;\r\r\n  gap: 2px;\r\r\n  width: 100%;\r\r\n  padding: 9px 10px;\r\r\n  border: 0;\r\r\n  border-radius: 10px;\r\r\n  color: #fff;\r\r\n  background: transparent;\r\r\n  text-align: left;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-playlist-item:hover,\r\r\n.ll-playlist-item:focus-visible {\r\r\n  background: rgba(255, 255, 255, 0.09);\r\r\n  outline: none;\r\r\n}\r\r\n\r\r\n.ll-playlist-item[disabled] {\r\r\n  opacity: 0.5;\r\r\n  cursor: default;\r\r\n}\r\r\n\r\r\n.ll-playlist-name {\r\r\n  font-size: 13px;\r\r\n  font-weight: 700;\r\r\n}\r\r\n\r\r\n.ll-playlist-owner {\r\r\n  font-size: 11px;\r\r\n  color: rgba(255, 255, 255, 0.55);\r\r\n}\r\r\n\r\r\n.ll-playlist-status {\r\r\n  margin: 12px 0 0;\r\r\n  font-size: 12px;\r\r\n  color: rgba(255, 255, 255, 0.6);\r\r\n  text-align: center;\r\r\n}\r\r\n\r\r\n.ll-star-prompt {\r\r\n  position: fixed;\r\r\n  right: 24px;\r\r\n  bottom: 24px;\r\r\n  z-index: 2147483600;\r\r\n  width: min(340px, calc(100vw - 32px));\r\r\n  display: flex;\r\r\n  gap: 10px;\r\r\n  padding: 16px;\r\r\n  border-radius: 18px;\r\r\n  color: #fff;\r\r\n  background: rgba(18, 18, 24, 0.86);\r\r\n  backdrop-filter: var(--liquid-lyrics-surface-backdrop, blur(18px) saturate(1.2));\r\r\n  -webkit-backdrop-filter: var(--liquid-lyrics-surface-backdrop, blur(18px) saturate(1.2));\r\r\n  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);\r\r\n  opacity: 0;\r\r\n  transform: translateY(12px);\r\r\n  transition: opacity 220ms ease, transform 220ms ease;\r\r\n  pointer-events: none;\r\r\n}\r\r\n\r\r\n.ll-star-prompt.visible {\r\r\n  opacity: 1;\r\r\n  transform: translateY(0);\r\r\n  pointer-events: auto;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-body {\r\r\n  min-width: 0;\r\r\n  flex: 1;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-title {\r\r\n  font-size: 14px;\r\r\n  font-weight: 800;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-text {\r\r\n  margin-top: 4px;\r\r\n  font-size: 12px;\r\r\n  line-height: 1.45;\r\r\n  color: rgba(255, 255, 255, 0.68);\r\r\n}\r\r\n\r\r\n.ll-star-prompt-actions {\r\r\n  display: flex;\r\r\n  gap: 8px;\r\r\n  margin-top: 12px;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-actions button {\r\r\n  height: 32px;\r\r\n  padding: 0 12px;\r\r\n  border: 0;\r\r\n  border-radius: 9px;\r\r\n  font: inherit;\r\r\n  font-size: 12px;\r\r\n  font-weight: 700;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-later {\r\r\n  color: rgba(255, 255, 255, 0.72);\r\r\n  background: rgba(255, 255, 255, 0.08);\r\r\n}\r\r\n\r\r\n.ll-star-prompt-star {\r\r\n  color: #101014;\r\r\n  background: #fff;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-close {\r\r\n  width: 24px;\r\r\n  height: 24px;\r\r\n  flex: 0 0 auto;\r\r\n  display: inline-flex;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n  padding: 0;\r\r\n  border: 0;\r\r\n  border-radius: 7px;\r\r\n  color: rgba(255, 255, 255, 0.62);\r\r\n  background: transparent;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-star-prompt-close:hover {\r\r\n  color: #fff;\r\r\n  background: rgba(255, 255, 255, 0.1);\r\r\n}\r\r\n\r\r\n.ll-star-prompt-close svg {\r\r\n  width: 15px;\r\r\n  height: 15px;\r\r\n  fill: none;\r\r\n  stroke: currentColor;\r\r\n  stroke-width: 2;\r\r\n  stroke-linecap: round;\r\r\n}\r\r\n/* --- 15. Playlist picker v2, toasts and NPV regressions ------------------------ */\r\r\n\r\r\n.ll-playlist-picker-shell {\r\r\n  width: min(480px, 94vw);\r\r\n  max-height: min(76vh, 680px);\r\r\n  padding: 18px 18px 14px;\r\r\n}\r\r\n\r\r\n.ll-playlist-picker-heading {\r\r\n  min-width: 0;\r\r\n}\r\r\n\r\r\n.ll-playlist-sub {\r\r\n  margin: 3px 0 0;\r\r\n  font-size: 11px;\r\r\n  color: rgba(255, 255, 255, 0.55);\r\r\n}\r\r\n\r\r\n.ll-playlist-list {\r\r\n  flex: 1 1 auto;\r\r\n}\r\r\n\r\r\n.ll-playlist-item {\r\r\n  flex-direction: row;\r\r\n  align-items: center;\r\r\n  gap: 10px;\r\r\n  padding: 8px 10px 8px calc(10px + var(--ll-depth, 0) * 16px);\r\r\n}\r\r\n\r\r\n.ll-playlist-item.ll-selected {\r\r\n  background: rgba(255, 255, 255, 0.12);\r\r\n}\r\r\n\r\r\n.ll-playlist-art {\r\r\n  position: relative;\r\r\n  width: 38px;\r\r\n  height: 38px;\r\r\n  flex: 0 0 38px;\r\r\n  display: flex;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n  overflow: hidden;\r\r\n  border-radius: 8px;\r\r\n  background: rgba(255, 255, 255, 0.08);\r\r\n}\r\r\n\r\r\n.ll-playlist-art img {\r\r\n  position: absolute;\r\r\n  inset: 0;\r\r\n  width: 100%;\r\r\n  height: 100%;\r\r\n  object-fit: cover;\r\r\n}\r\r\n\r\r\n.ll-playlist-art-fallback {\r\r\n  display: inline-flex;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n  color: rgba(255, 255, 255, 0.5);\r\r\n}\r\r\n\r\r\n.ll-playlist-art-fallback svg {\r\r\n  width: 20px;\r\r\n  height: 20px;\r\r\n  fill: none;\r\r\n  stroke: currentColor;\r\r\n  stroke-width: 1.7;\r\r\n  stroke-linecap: round;\r\r\n  stroke-linejoin: round;\r\r\n}\r\r\n\r\r\n.ll-playlist-meta {\r\r\n  min-width: 0;\r\r\n  flex: 1 1 auto;\r\r\n  display: flex;\r\r\n  flex-direction: column;\r\r\n  gap: 1px;\r\r\n}\r\r\n\r\r\n.ll-playlist-name {\r\r\n  overflow: hidden;\r\r\n  text-overflow: ellipsis;\r\r\n  white-space: nowrap;\r\r\n}\r\r\n\r\r\n.ll-playlist-owner {\r\r\n  overflow: hidden;\r\r\n  text-overflow: ellipsis;\r\r\n  white-space: nowrap;\r\r\n}\r\r\n\r\r\n.ll-playlist-check {\r\r\n  width: 22px;\r\r\n  height: 22px;\r\r\n  flex: 0 0 22px;\r\r\n  display: inline-flex;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n  border: 1.5px solid rgba(255, 255, 255, 0.34);\r\r\n  border-radius: 7px;\r\r\n  color: #101014;\r\r\n  background: transparent;\r\r\n  transition: background 140ms ease, border-color 140ms ease;\r\r\n}\r\r\n\r\r\n.ll-playlist-check svg {\r\r\n  width: 14px;\r\r\n  height: 14px;\r\r\n  fill: none;\r\r\n  stroke: currentColor;\r\r\n  stroke-width: 2.4;\r\r\n  stroke-linecap: round;\r\r\n  stroke-linejoin: round;\r\r\n  opacity: 0;\r\r\n  transform: scale(0.6);\r\r\n  transition: opacity 140ms ease, transform 140ms ease;\r\r\n}\r\r\n\r\r\n.ll-playlist-item.ll-selected .ll-playlist-check {\r\r\n  border-color: #fff;\r\r\n  background: #fff;\r\r\n}\r\r\n\r\r\n.ll-playlist-item.ll-selected .ll-playlist-check svg {\r\r\n  opacity: 1;\r\r\n  transform: scale(1);\r\r\n}\r\r\n\r\r\n.ll-playlist-folder {\r\r\n  display: flex;\r\r\n  align-items: center;\r\r\n  gap: 8px;\r\r\n  margin-top: 6px;\r\r\n  padding: 5px 10px 3px calc(10px + var(--ll-depth, 0) * 16px);\r\r\n  font-size: 11px;\r\r\n  font-weight: 800;\r\r\n  letter-spacing: 0.06em;\r\r\n  text-transform: uppercase;\r\r\n  color: rgba(255, 255, 255, 0.5);\r\r\n}\r\r\n\r\r\n.ll-playlist-folder-icon {\r\r\n  display: inline-flex;\r\r\n  width: 16px;\r\r\n  height: 16px;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n}\r\r\n\r\r\n.ll-playlist-folder-icon svg {\r\r\n  width: 15px;\r\r\n  height: 15px;\r\r\n  fill: none;\r\r\n  stroke: currentColor;\r\r\n  stroke-width: 1.8;\r\r\n  stroke-linejoin: round;\r\r\n}\r\r\n\r\r\n.ll-playlist-folder-name {\r\r\n  overflow: hidden;\r\r\n  text-overflow: ellipsis;\r\r\n  white-space: nowrap;\r\r\n}\r\r\n\r\r\n.ll-playlist-footer {\r\r\n  display: flex;\r\r\n  align-items: center;\r\r\n  justify-content: space-between;\r\r\n  gap: 12px;\r\r\n  margin-top: 12px;\r\r\n  padding-top: 12px;\r\r\n  border-top: 1px solid rgba(255, 255, 255, 0.1);\r\r\n}\r\r\n\r\r\n.ll-playlist-count {\r\r\n  min-width: 0;\r\r\n  font-size: 12px;\r\r\n  color: rgba(255, 255, 255, 0.6);\r\r\n}\r\r\n\r\r\n.ll-playlist-done {\r\r\n  height: 34px;\r\r\n  padding: 0 18px;\r\r\n  border: 0;\r\r\n  border-radius: 10px;\r\r\n  color: #101014;\r\r\n  background: #fff;\r\r\n  font: inherit;\r\r\n  font-size: 13px;\r\r\n  font-weight: 800;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-playlist-done:hover:not([disabled]) {\r\r\n  background: #f1f1f1;\r\r\n}\r\r\n\r\r\n.ll-playlist-done[disabled] {\r\r\n  opacity: 0.4;\r\r\n  cursor: default;\r\r\n}\r\r\n\r\r\n.ll-toast {\r\r\n  position: fixed;\r\r\n  left: 50%;\r\r\n  bottom: 78px;\r\r\n  z-index: 2147483600;\r\r\n  max-width: min(420px, calc(100vw - 40px));\r\r\n  padding: 10px 16px;\r\r\n  border-radius: 12px;\r\r\n  color: #fff;\r\r\n  background: rgba(20, 20, 26, 0.92);\r\r\n  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);\r\r\n  font-size: 13px;\r\r\n  font-weight: 600;\r\r\n  text-align: center;\r\r\n  opacity: 0;\r\r\n  transform: translate(-50%, 10px);\r\r\n  transition: opacity 200ms ease, transform 200ms ease;\r\r\n  pointer-events: none;\r\r\n}\r\r\n\r\r\n.ll-toast.visible {\r\r\n  opacity: 1;\r\r\n  transform: translate(-50%, 0);\r\r\n}\r\r\n\r\r\n.ll-toast-error {\r\r\n  background: rgba(120, 22, 28, 0.92);\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm {\r\r\n  position: fixed;\r\r\n  inset: 0;\r\r\n  z-index: 2147483550;\r\r\n  display: flex;\r\r\n  align-items: center;\r\r\n  justify-content: center;\r\r\n  padding: 24px;\r\r\n  background: rgba(0, 0, 0, 0.5);\r\r\n  opacity: 0;\r\r\n  transition: opacity 180ms ease;\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm.visible {\r\r\n  opacity: 1;\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm-shell {\r\r\n  width: min(400px, 92vw);\r\r\n  padding: 18px;\r\r\n  border-radius: 18px;\r\r\n  color: #fff;\r\r\n  background: rgba(22, 22, 28, 0.94);\r\r\n  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm-title {\r\r\n  font-size: 16px;\r\r\n  font-weight: 800;\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm-text {\r\r\n  margin-top: 6px;\r\r\n  font-size: 12px;\r\r\n  line-height: 1.45;\r\r\n  color: rgba(255, 255, 255, 0.68);\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm-list {\r\r\n  display: flex;\r\r\n  flex-direction: column;\r\r\n  gap: 2px;\r\r\n  max-height: 140px;\r\r\n  overflow: auto;\r\r\n  margin-top: 8px;\r\r\n  padding: 7px 9px;\r\r\n  border-radius: 9px;\r\r\n  background: rgba(255, 255, 255, 0.05);\r\r\n  font-size: 12px;\r\r\n  color: rgba(255, 255, 255, 0.8);\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm-item {\r\r\n  overflow: hidden;\r\r\n  text-overflow: ellipsis;\r\r\n  white-space: nowrap;\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm-actions {\r\r\n  display: flex;\r\r\n  justify-content: flex-end;\r\r\n  gap: 8px;\r\r\n  margin-top: 14px;\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm-actions button {\r\r\n  height: 32px;\r\r\n  padding: 0 13px;\r\r\n  border: 0;\r\r\n  border-radius: 9px;\r\r\n  font: inherit;\r\r\n  font-size: 12px;\r\r\n  font-weight: 700;\r\r\n  cursor: pointer;\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm-cancel {\r\r\n  color: rgba(255, 255, 255, 0.72);\r\r\n  background: rgba(255, 255, 255, 0.08);\r\r\n}\r\r\n\r\r\n.ll-playlist-confirm-ok {\r\r\n  color: #101014;\r\r\n  background: #fff;\r\r\n}\r\r\n\r\r\n/* Colour mode must repaint in fullscreen instead of the black fallback. */\r\r\n.liquid-lyrics-panel:fullscreen .liquid-lyrics-bg[data-mode="color"],\r\r\n.liquid-lyrics-panel.ll-fullscreen-mode .liquid-lyrics-bg[data-mode="color"] {\r\r\n  background: var(--ll-bg-color, #101418);\r\r\n}\r\r\n\r\r\n/* Spotify 1.3.9 wraps the Now Playing View in an opaque element; let our\r\r\n   animated layer through when the NPV background option is on. */\r\r\n:root.ll-npv-background #Desktop_PanelContainer_Id [data-npv-root],\r\r\n:root.ll-npv-background [data-npv-root] {\r\r\n  background-color: transparent !important;\r\r\n}\r\r\n`;function Sd(){let t="liquid-lyrics-styles";if(document.getElementById(t))return;let e=document.createElement("style");e.id=t,e.textContent=Td,document.head.appendChild(e)}var kg=Rc,Ld=!1;function Ed(){Ld||(Ld=!0,document.addEventListener("click",t=>{C().spotifyLyricsButton!=="override"||!t.target?.closest?.(kg)||(t.preventDefault(),t.stopImmediatePropagation(),Pr())},!0))}var Gr="ll-theme-adopted",Tg="ll-liquify-glass",Sg="glass-filter--r1-7",Cd="blur(32px)",Ad=Mc,Lg="var(--liquid-lyrics-accent-outline)",Eg=350,Cg=1500,$a=null,Ga=0,Ka="",Yr=0,qd=0,Kr=null;function Rd(){Xa();let t=0;Ga=window.setInterval(()=>{t++,Xa(),(t>40||document.querySelector(Ad))&&(window.clearInterval(Ga),Ga=0)},400),$a||($a=new MutationObserver(e=>{Yr||Dr(e)||Mg()}),$a.observe(document.body,{childList:!0,subtree:!0}))}function Mg(){if(Yr)return;let t=performance.now()-qd,e=Math.max(Eg,Cg-t);Yr=window.setTimeout(()=>{Yr=0,Xa()},e)}function Xa(){qd=performance.now();let t=document.documentElement,e=document.getElementById(Sg)!==null;if(t.classList.toggle(Tg,e),_g(e)){if(t.classList.contains(Gr)){t.classList.remove(Gr);for(let h of Ag)t.style.removeProperty(h);Ka=""}return}let i=qg(),r=i?getComputedStyle(i):null,n=Oe(r?.boxShadow),a=Oe(r?.backdropFilter)??Oe(r?.webkitBackdropFilter),o=Oe(r?.backgroundColor),s=r?Ig(r.borderRadius):void 0,l=n?void 0:_d(r),d=`${n}|${l}|${a}|${o}|${s}`;if(d===Ka&&t.classList.contains(Gr))return;Ka=d,t.classList.add(Gr);let c=(h,p)=>t.style.setProperty(h,p),u=n??l??Lg;c("--liquid-lyrics-surface-shadow",u),c("--liquid-lyrics-song-card-shadow",u),c("--liquid-lyrics-rim-shadow",u),c("--liquid-lyrics-flat-rim",u),c("--liquid-lyrics-surface-backdrop",a??Cd),c("--liquid-lyrics-settings-backdrop",a??Cd),c("--ll-theme-card-bg",o??"transparent"),c("--ll-theme-card-radius",s??"20px")}var Ag=["--liquid-lyrics-surface-shadow","--liquid-lyrics-song-card-shadow","--liquid-lyrics-rim-shadow","--liquid-lyrics-flat-rim","--liquid-lyrics-surface-backdrop","--liquid-lyrics-settings-backdrop","--ll-theme-card-bg","--ll-theme-card-radius"];function qg(){return Kr?.isConnected||(Kr=Rg()),Kr}function Rg(){let t=Array.from(document.querySelectorAll(Ad)).filter(i=>!i.matches(Sr)),e=null;for(let i of t){if(e??(e=i),Md(i))return i;let r=i.getBoundingClientRect().width;for(let n of Array.from(i.children))if(!(n.getBoundingClientRect().width<r*.9)&&Md(n))return n}return e}function Md(t){let e=getComputedStyle(t);return!!(Oe(e.boxShadow)||_d(e)||Oe(e.backgroundColor)||Oe(e.borderRadius))}function _g(t){if(t)return!0;let e=getComputedStyle(document.documentElement);return Ya(e.getPropertyValue("--liquify-shadow"))||Ya(e.getPropertyValue("--glass-shadow"))||Ya(e.getPropertyValue("--glowify-shadow"))}function _d(t){if(!t)return;let e=Number.parseFloat(t.borderTopWidth||"0"),i=t.borderTopStyle,r=t.borderTopColor;if(!(!Number.isFinite(e)||e<=0)&&!(!i||i==="none"||i==="hidden")&&Oe(r))return`inset 0 0 0 ${e}px ${r}`}function Ya(t){let e=t.trim();return e!==""&&e!=="none"}function Oe(t){if(!t)return;let e=t.trim();if(!(e===""||e==="none"||e==="auto")&&!/^rgba\(\s*0,\s*0,\s*0,\s*0\s*\)$/.test(e)&&e!=="0px")return e}function Ig(t){if(!t)return;let e=t.trim();if(!(e===""||e==="none"||e==="auto"))return e}var Ng="--liquid-lyrics-accent-auto",zg=["VIBRANT","VIBRANT_NON_ALARMING","PROMINENT","LIGHT_VIBRANT","DESATURATED"];var Ja="",Id=!1;function Hd(){if(!Id){Id=!0,Nd();try{Spicetify.Player?.addEventListener?.("songchange",t=>void Nd(t?.data?.item))}catch{}}}async function Nd(t){let e=t??Spicetify.Player?.data?.item,i=e?.uri;if(!i||i===Ja)return;Ja=i;let r=await Hg(Pg(e))??await Bg(i);if(!r){Ja="";return}document.documentElement.style.setProperty(Ng,Fg(r))}function Pg(t){let e=t?.metadata?.image_url;return typeof e!="string"||!e?null:e.replace("spotify:image:","https://i.scdn.co/image/")}async function Hg(t){if(!t)return null;if(/^https?:/i.test(t)){let i=await zd(t,!0),r=i&&Pd(i);if(r)return r}let e=await zd(t,!1);return e?Pd(e):null}function zd(t,e){return new Promise(i=>{let r=new Image;e&&(r.crossOrigin="Anonymous"),r.onload=()=>i(r),r.onerror=()=>i(null),r.src=t})}function Pd(t){try{let e=Math.min(1,Math.sqrt(1e6/(t.width*t.height))),i=Math.max(1,Math.round(t.width*e)),r=Math.max(1,Math.round(t.height*e)),n=document.createElement("canvas");n.width=i,n.height=r;let a=n.getContext("2d",{willReadFrequently:!0});if(!a)return null;a.drawImage(t,0,0,i,r);let{data:o}=a.getImageData(0,0,i,r),s=0,l=0,d=0,c=0;for(let u=0;u<o.length;u+=4)s+=o[u],l+=o[u+1],d+=o[u+2],c++;return c?`rgb(${Math.round(s/c)},${Math.round(l/c)},${Math.round(d/c)})`:null}catch{return null}}async function Bg(t){try{let e=await Spicetify.colorExtractor?.(t);if(e)for(let i of zg){let r=e[i];if(typeof r=="string"&&r.trim())return r.trim()}}catch{}try{let e=await Spicetify.extractColorPreset?.(t),i=Array.isArray(e)?e[0]:e;for(let r of[i?.colorRaw,i?.colorLight,i?.colorDark]){let n=Og(r);if(n)return n}}catch{}return null}function Og(t){if(!t)return null;if(typeof t=="string")return Za(t)?t.trim():null;let e=t.hex??(typeof t.toCSS=="function"?t.toCSS():void 0)??(typeof t.toString=="function"?t.toString():void 0);return typeof e=="string"&&Za(e)?e.trim():null}function Fg(t){let e=Za(t);if(!e)return t;let{h:i,s:r,l:n}=Dg(e);return Ug({h:i,s:Math.min(1,r*1.35+.08),l:Math.min(.72,Math.max(.46,n*1.15))})}function Za(t){let e=/^#?([0-9a-f]{6})$/i.exec(t.trim());if(e){let r=Number.parseInt(e[1],16);return{r:r>>16&255,g:r>>8&255,b:r&255}}let i=t.match(/\d+(\.\d+)?/g);return i&&i.length>=3?{r:Number(i[0]),g:Number(i[1]),b:Number(i[2])}:null}function Dg({r:t,g:e,b:i}){let r=t/255,n=e/255,a=i/255,o=Math.max(r,n,a),s=Math.min(r,n,a),l=(o+s)/2,d=o-s;if(d===0)return{h:0,s:0,l};let c=l>.5?d/(2-o-s):d/(o+s),u;return o===r?u=(n-a)/d%6:o===n?u=(a-r)/d+2:u=(r-n)/d+4,u*=60,u<0&&(u+=360),{h:u,s:c,l}}function Ug({h:t,s:e,l:i}){return`hsl(${t.toFixed(1)} ${(e*100).toFixed(1)}% ${(i*100).toFixed(1)}%)`}async function Kg(){let t=window;if(t.__liquidLyricsLoaded){console.warn("[Liquid Lyrics Revival] Second instance detected \u2014 skipping initialization.");return}t.__liquidLyricsLoaded=!0,await Te(()=>Spicetify?.Player?.data&&Spicetify?.CosmosAsync),Sd(),qi(),Rd(),Hd(),gc(),Ed(),pl(),Rt(),Wr(),await Te(()=>document.querySelector(".main-nowPlayingBar-extraControls")).catch(()=>null),cd();let e=null,i=null,r="Loading lyrics...",n=0,a=Vd();async function o(){let p=Spicetify.Player.data;if(!p?.item?.uri)return;let f=p.item.uri,b=f.includes(":")?f.split(":")[2]:f;if(b===e){Ua(),Y();return}e=b,i=null,r="Loading lyrics...",Ua(),yd(r),B()&&_t(r),await s(b,p.item)}async function s(p,f){let b=++n,S=await Ei({id:p,uri:f.uri,data:{name:f.name}});if(!(b!==n||p!==e)){if(S.status==="success"&&S.data){i=S.data,r="",Da(S.data),B()&&Sa(S.data);return}i=null,r=S.status==="missing_lyrics"?"No lyrics available for this song":"Could not load lyrics",Da(null,r,!0),B()&&_t(r,!0)}}Spicetify.Player.addEventListener("songchange",()=>{o()}),window.addEventListener(rn,p=>{let f=Spicetify.Player.data,b=f?.item?.uri;if(!b)return;let S=b.includes(":")?b.split(":")[2]:b,m=p.detail??{};(m.trackUri||m.trackId)&&m.trackUri!==b&&m.trackId!==S||(i=null,s(S,f.item))});let l=(p=!1)=>{let f=Vd();!p&&f===a||(a=f,B()&&zr())};setInterval(()=>{l(),B()&&llSyncVolume()},250),document.addEventListener("click",p=>{if(!B())return;p.target?.closest?.('[data-testid="home-button"],button[aria-label="Home"]')&&zr()},!0);let d=Spicetify.Platform?.History;typeof d?.listen=="function"&&d.listen(()=>l(!0));let c=B(),u=new MutationObserver(()=>{let p=B();if(dd(),Y(),p&&!c&&e)if(i)Sa(i);else if(r&&r!=="Loading lyrics...")_t(r,!0);else{let f=Spicetify.Player.data;if(f?.item?.uri){let b=f.item.uri.includes(":")?f.item.uri.split(":")[2]:f.item.uri;_t("Loading lyrics..."),s(b,f.item)}}c=p}),h=document.getElementById("liquid-lyrics-panel");h&&u.observe(h,{attributes:!0,attributeFilter:["class"]}),Y(),o()}Kg(),window.setTimeout(()=>{llMaybeShowStarPrompt()},2500);function Vd(){let e=Spicetify.Platform?.History?.location??{},i=e.pathname||e.path||e.uri||"",r=e.key??"";return`${location.href}|${i}|${r}`}})();
