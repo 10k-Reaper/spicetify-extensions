@@ -934,9 +934,10 @@
   gap: 10px;
   padding: 16px;
   border-radius: 18px;
-  color: var(--spice-text, #fff);
-  background: var(--spice-card, #181818);
-  border: 1px solid rgba(128, 128, 128, 0.22);
+  color: #fff;
+  background: rgba(18, 18, 24, 0.86);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
   font-family: var(--font-family, inherit);
   opacity: 0;
@@ -961,7 +962,7 @@
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.45;
-  color: var(--spice-subtext, rgba(255, 255, 255, 0.68));
+  color: rgba(255, 255, 255, 0.68);
 }
 #${STAR_PROMPT_ID} .abl-star-actions {
   display: flex;
@@ -979,12 +980,12 @@
   cursor: pointer;
 }
 #${STAR_PROMPT_ID} .abl-star-later {
-  color: var(--spice-subtext, rgba(255, 255, 255, 0.72));
+  color: rgba(255, 255, 255, 0.72);
   background: rgba(255, 255, 255, 0.08);
 }
 #${STAR_PROMPT_ID} .abl-star-star {
-  color: var(--spice-button-text, #000);
-  background: var(--spice-button, #1ed760);
+  color: #101014;
+  background: #fff;
 }
 #${STAR_PROMPT_ID} .abl-star-close {
   width: 24px;
@@ -996,14 +997,14 @@
   padding: 0;
   border: 0;
   border-radius: 7px;
-  color: var(--spice-subtext, rgba(255, 255, 255, 0.62));
+  color: rgba(255, 255, 255, 0.62);
   background: transparent;
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
 }
 #${STAR_PROMPT_ID} .abl-star-close:hover {
-  color: var(--spice-text, #fff);
+  color: #fff;
   background: rgba(255, 255, 255, 0.1);
 }
 `;
