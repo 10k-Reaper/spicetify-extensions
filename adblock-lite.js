@@ -912,19 +912,31 @@
   }
   registerMenu(0);
 
-  // -------------------------------------------------- first-install star
-  // One dismissible prompt, shown once. The marker is written before the
-  // prompt renders, so a reload cannot show it twice. It never blocks the
-  // settings panel and is independent of the other extensions' prompts.
-  const STAR_PROMPT_KEY = "adblock-lite-star-prompt-v1";
-  const STAR_PROMPT_ID = "adblock-lite-star";
-  function starPromptStyle() {
-    const id = "adblock-lite-star-style";
-    if (document.getElementById(id)) return;
+  // ------------------------------------------------------ shared star prompt
+  // Every extension from this repository registers itself here; the first to
+  // load owns one timer and draws a single card. Dismissing or starring the
+  // card marks all listed extensions as asked. A future extension only needs
+  // the registerStarPrompt() call below. A solo install keeps the original
+  // single-extension wording; two or more name every installed extension.
+  const STAR_CARD_ID = "tenk-star-prompt";
+  const STAR_REPO = "https://github.com/10k-Reaper/spicetify-extensions";
+  const STAR_BUS = window.__tenkStarBus || (window.__tenkStarBus = { list: [], timer: 0, done: false });
+
+  function starSeen(ext) {
+    try { return !!localStorage.getItem(ext.key); } catch { return true; }
+  }
+
+  function starNames(names) {
+    if (names.length < 2) return names[0] || "";
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
+
+  function starCardStyle() {
+    if (document.getElementById("tenk-star-style")) return;
     const style = document.createElement("style");
-    style.id = id;
+    style.id = "tenk-star-style";
     style.textContent = `
-#${STAR_PROMPT_ID} {
+#${STAR_CARD_ID} {
   position: fixed;
   right: 24px;
   bottom: 24px;
@@ -945,31 +957,32 @@
   transition: opacity 220ms ease, transform 220ms ease;
   pointer-events: none;
 }
-#${STAR_PROMPT_ID}.abl-star-visible {
+#${STAR_CARD_ID}.tenk-star-visible {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
 }
-#${STAR_PROMPT_ID} .abl-star-body {
+#${STAR_CARD_ID} .tenk-star-body {
   min-width: 0;
   flex: 1;
 }
-#${STAR_PROMPT_ID} .abl-star-title {
+#${STAR_CARD_ID} .tenk-star-title {
   font-size: 14px;
   font-weight: 800;
 }
-#${STAR_PROMPT_ID} .abl-star-text {
+#${STAR_CARD_ID} .tenk-star-text {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.45;
   color: rgba(255, 255, 255, 0.68);
 }
-#${STAR_PROMPT_ID} .abl-star-actions {
+#${STAR_CARD_ID} .tenk-star-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
 }
-#${STAR_PROMPT_ID} .abl-star-actions button {
+#${STAR_CARD_ID} .tenk-star-actions button {
   height: 32px;
   padding: 0 12px;
   border: 0;
@@ -979,15 +992,15 @@
   font-weight: 700;
   cursor: pointer;
 }
-#${STAR_PROMPT_ID} .abl-star-later {
+#${STAR_CARD_ID} .tenk-star-later {
   color: rgba(255, 255, 255, 0.72);
   background: rgba(255, 255, 255, 0.08);
 }
-#${STAR_PROMPT_ID} .abl-star-star {
+#${STAR_CARD_ID} .tenk-star-star {
   color: #101014;
   background: #fff;
 }
-#${STAR_PROMPT_ID} .abl-star-close {
+#${STAR_CARD_ID} .tenk-star-close {
   width: 24px;
   height: 24px;
   flex: 0 0 auto;
@@ -1003,57 +1016,69 @@
   line-height: 1;
   cursor: pointer;
 }
-#${STAR_PROMPT_ID} .abl-star-close:hover {
+#${STAR_CARD_ID} .tenk-star-close:hover {
   color: #fff;
   background: rgba(255, 255, 255, 0.1);
 }
 `;
     (document.head || document.documentElement).appendChild(style);
   }
-  function maybeStarPrompt() {
+
+  function showStarCard() {
+    STAR_BUS.timer = 0;
+    STAR_BUS.done = true;
     try {
-      if (localStorage.getItem(STAR_PROMPT_KEY)) return;
-      localStorage.setItem(STAR_PROMPT_KEY, "1");
-    } catch { return; }
-    if (document.getElementById(STAR_PROMPT_ID)) return;
-    starPromptStyle();
-    const wrap = document.createElement("div");
-    wrap.id = STAR_PROMPT_ID;
-    wrap.setAttribute("role", "dialog");
-    wrap.setAttribute("aria-label", "Enjoying Adblock Lite?");
-    wrap.innerHTML =
-      '<div class="abl-star-body">' +
-      '<div class="abl-star-title">Enjoying Adblock Lite?</div>' +
-      '<div class="abl-star-text">Star the repository to support the project and help others find it.</div>' +
-      '<div class="abl-star-actions">' +
-      '<button type="button" class="abl-star-later">Maybe later</button>' +
-      '<button type="button" class="abl-star-star">Star on GitHub</button>' +
-      "</div></div>" +
-      '<button type="button" class="abl-star-close" aria-label="Close">&times;</button>';
-    // Perf Adviser and Liquid Lyrics use the same corner for their own
-    // first-install prompts. Stack above any that is already on screen.
-    try {
-      const others = ["perf-adviser-star", "ll-star-prompt"].filter((id) => document.getElementById(id)).length;
-      if (others) wrap.style.bottom = (24 + others * 166) + "px";
-    } catch { /* keep the default corner */ }
-    document.body.appendChild(wrap);
-    requestAnimationFrame(() => wrap.classList.add("abl-star-visible"));
-    const close = () => {
-      wrap.classList.remove("abl-star-visible");
-      setTimeout(() => wrap.remove(), 220);
-    };
-    wrap.querySelector(".abl-star-close").addEventListener("click", close);
-    wrap.querySelector(".abl-star-later").addEventListener("click", close);
-    wrap.querySelector(".abl-star-star").addEventListener("click", () => {
-      window.open("https://github.com/10k-Reaper/spicetify-extensions", "_blank");
-      close();
-    });
+      if (document.getElementById(STAR_CARD_ID) || !document.body) return;
+      const all = STAR_BUS.list.slice();
+      if (!all.length || all.every(starSeen)) return;
+      for (const ext of all) { try { localStorage.setItem(ext.key, "1"); } catch { /* ignore */ } }
+      starCardStyle();
+      const names = all.map((ext) => ext.name);
+      const solo = names.length === 1;
+      const title = solo ? "Enjoying " + names[0] + "?" : "Enjoying these extensions?";
+      const text = solo
+        ? "Star the repository to support the project and help others find it."
+        : "You have " + starNames(names) + " installed. Star the repository to support the project and help others find it.";
+      const card = document.createElement("div");
+      card.id = STAR_CARD_ID;
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-label", title);
+      card.innerHTML =
+        '<div class="tenk-star-body">' +
+        '<div class="tenk-star-title"></div>' +
+        '<div class="tenk-star-text"></div>' +
+        '<div class="tenk-star-actions">' +
+        '<button type="button" class="tenk-star-later">Maybe later</button>' +
+        '<button type="button" class="tenk-star-star">Star on GitHub</button>' +
+        "</div></div>" +
+        '<button type="button" class="tenk-star-close" aria-label="Close">&times;</button>';
+      card.querySelector(".tenk-star-title").textContent = title;
+      card.querySelector(".tenk-star-text").textContent = text;
+      document.body.appendChild(card);
+      requestAnimationFrame(() => card.classList.add("tenk-star-visible"));
+      const close = () => {
+        card.classList.remove("tenk-star-visible");
+        setTimeout(() => card.remove(), 220);
+      };
+      card.querySelector(".tenk-star-close").addEventListener("click", close);
+      card.querySelector(".tenk-star-later").addEventListener("click", close);
+      card.querySelector(".tenk-star-star").addEventListener("click", () => {
+        window.open(STAR_REPO, "_blank");
+        close();
+      });
+    } catch { /* the prompt is optional */ }
   }
 
-  // Show after the other extensions' first-install prompts (which appear a
-  // couple of seconds in) so this one can stack above them. A plain timer is
-  // used because platformLoaded may already have fired before this script runs.
-  setTimeout(maybeStarPrompt, 3000);
+  function registerStarPrompt(ext) {
+    try {
+      if (STAR_BUS.done || STAR_BUS.list.some((e) => e.id === ext.id)) return;
+      STAR_BUS.list.push(ext);
+      if (!STAR_BUS.timer) {
+        STAR_BUS.timer = setTimeout(showStarCard, Math.max(0, 3500 - performance.now()));
+      }
+    } catch { /* the prompt is optional */ }
+  }
+  registerStarPrompt({ id: "adblock-lite", name: "Adblock Lite", key: "adblock-lite-star-prompt-v1" });
 
   // -------------------------------------------------------------- start
   try {

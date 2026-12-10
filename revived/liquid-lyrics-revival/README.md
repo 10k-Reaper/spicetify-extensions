@@ -55,8 +55,10 @@ In accordance with AGPL-3.0, the changes in this fork are marked here:
   playlist, and confirms the result with a toast that also appears in
   fullscreen. Folder headers stay pinned at the top while you scroll through
   that folder and give way when you reach the next one.
-- Added a one-time "star the repository" prompt on first install
-  (`liquid-lyrics-star-prompt-v1`).
+- Added a one-time "star the repository" prompt on first install. It is shared
+  with the other extensions from this repository: one card lists whichever are
+  installed, and each records itself in its own key (for this extension,
+  `liquid-lyrics-star-prompt-v1`).
 - Updated this README and the repository manifest for the monorepo.
 
 ## Features
