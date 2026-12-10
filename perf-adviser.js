@@ -1,4 +1,4 @@
-﻿// perf-adviser.js - performance adviser for Spicetify.
+// perf-adviser.js - performance adviser for Spicetify.
 //
 // What it does
 //   - injects two measured, individually switchable fixes (the recommended set):
@@ -57,7 +57,7 @@
   "use strict";
   if (window.__perfAdviser) return;
 
-  const VERSION = "1.2.0";
+  const VERSION = "1.3.1";
   const STATE_KEY = "perf-adviser:state";
   const FIX_ID = "perf-adviser-fixes";
   const SCROLL_CLASS = "perf-adviser-scrolling";
@@ -486,6 +486,73 @@
   // Restore a saved choice on reload. Nothing runs when the switch is off.
   try { syncOffscreen(); } catch (e) { console.warn("Perf Adviser: could not restore the offscreen observer", e); }
 
+  // ----------------------------------------------------- ad / video slots
+  // Diagnostic only, never a fix. A Home ad card or a video shelf can sit in
+  // the DOM while an ad blocker, a theme or Spotify itself hides it. Naming
+  // the container lets a profile row or the Environment table point at the
+  // real element instead of an anonymous div. Perf Adviser does not hide,
+  // remove or pause media: an ad blocker owns that choice, and pausing an
+  // invisible video was not a measured win on this build, so no toggle exists.
+  function mediaLabel(el) {
+    if (!el || typeof el.tagName !== "string") return "";
+    try {
+      let s = el.tagName.toLowerCase();
+      if (el.id) s += "#" + el.id;
+      if (el.classList && el.classList.length) s += "." + Array.prototype.slice.call(el.classList, 0, 2).join(".");
+      const own = el.getAttribute && el.getAttribute("data-testid");
+      if (own) s += "[" + own + "]";
+      let p = el.parentElement, hops = 0;
+      while (p && hops < 6) {
+        const t = p.getAttribute && p.getAttribute("data-testid");
+        if (t) { s += " (in " + t + ")"; break; }
+        p = p.parentElement; hops++;
+      }
+      return s.slice(0, 110);
+    } catch { return ""; }
+  }
+
+  const AD_MEDIA_SELECTOR = '[data-testid="home-ads-container"], [class*="ads-container"], [class*="withSponsoredAd"], [data-testid="advertiser-info"], [id^="advertiser-info"], [data-testid="compact-advertiser-info"]';
+
+  function mediaScan() {
+    const out = { containers: [], videos: [] };
+    const seen = new Set();
+    let nodes = [];
+    try { nodes = document.querySelectorAll(AD_MEDIA_SELECTOR); } catch { nodes = []; }
+    for (const el of nodes) {
+      if (seen.has(el)) continue;
+      seen.add(el);
+      try {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        const vids = el.querySelectorAll("video");
+        out.containers.push({
+          label: mediaLabel(el),
+          visible: cs.display !== "none" && cs.visibility !== "hidden" && r.width > 1 && r.height > 1,
+          text: (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 60),
+          videos: vids.length,
+          playing: [...vids].filter((v) => !v.paused).length,
+        });
+      } catch { /* ignore */ }
+      if (out.containers.length >= 8) break;
+    }
+    try {
+      let n = 0;
+      for (const v of document.querySelectorAll("video")) {
+        if (++n > 40) break; // layout reads are capped; the panel shows the first few
+        const r = v.getBoundingClientRect();
+        const cs = getComputedStyle(v);
+        out.videos.push({
+          label: mediaLabel(v),
+          visible: cs.display !== "none" && cs.visibility !== "hidden" && r.width > 1 && r.height > 1,
+          paused: v.paused,
+          w: Math.round(r.width), h: Math.round(r.height),
+        });
+      }
+    } catch { /* ignore */ }
+    out.videos = out.videos.slice(0, 8);
+    return out;
+  }
+
   // ------------------------------------------------------- panel surface
   // Spotify's PopupModal surface is translucent + a 32 px blur.
   // Reuse its own colour at full alpha so the panel matches the theme
@@ -561,6 +628,11 @@
   //      (selector replaced with an inert one). It is restored as soon as
   //      something it targets appears. Rules that are in use are never touched.
   //
+  // Both patches only look at Spotify's own CSS files (see isSpotifySheet).
+  // A theme, snippet or extension stylesheet is never rewritten: its rules can
+  // depend on nodes that mount later, so parking them can silently break that
+  // extension (an ad blocker's hide rule was the case that exposed this).
+  //
   // Measured on the installed build (3 rounds, pointer parked outside the
   // target): a wide card hover restyles 951 elements -> 378 with the patch; the
   // player bar 938 -> 381; a top-bar icon is 7 either way. The card still runs
@@ -621,8 +693,26 @@
     return out;
   }
 
+  // Only Spotify's own stylesheets are patched. Themes, snippets, custom apps
+  // and other extensions inject <style>/<link> too, and parking one of their
+  // rules can break them: an ad blocker's single display:none rule matched
+  // nothing before the ad slot mounted, so parking it let ads render and cost
+  // exactly the frames this extension is supposed to save. Their rules stay as
+  // written; Spotify's own files are still parked.
+  function isSpotifySheet(sheet) {
+    try {
+      const owner = sheet.ownerNode;
+      if (!owner || owner.tagName !== "LINK") return false;
+      const href = String(sheet.href || owner.getAttribute("href") || "");
+      if (!href) return false;
+      if (/(^|\/)spicetify-|user\.css|colors\.css/i.test(href)) return false;
+      return /^[a-z]+:\/\//i.test(href) ? /xpui\.app\.spotify\.com/i.test(href) : true;
+    } catch { return false; }
+  }
+
   function forEachStyleRule(cb) {
     for (const sheet of [...document.styleSheets]) {
+      if (!isSpotifySheet(sheet)) continue;
       let rules;
       try { rules = sheet.cssRules; } catch { continue; }
       if (!rules) continue;
@@ -1044,18 +1134,31 @@
     try { Spicetify.showNotification(msg, !!isError, 4000); } catch { /* ignore */ }
   }
 
-  // First-install nudge: one dismissible prompt to star the repository. The
-  // marker is written before the prompt renders, so a reload cannot show it
-  // twice. It never blocks the panel and carries no migration state.
-  const STAR_PROMPT_KEY = "perf-adviser:star-prompt-v1";
-  const STAR_PROMPT_ID = "perf-adviser-star";
-  function starPromptStyle() {
-    const id = "perf-adviser-star-style";
-    if (document.getElementById(id)) return;
+  // ------------------------------------------------------ shared star prompt
+  // Every extension from this repository registers itself here; the first to
+  // load owns one timer and draws a single card. Dismissing or starring the
+  // card marks all listed extensions as asked. A future extension only needs
+  // the registerStarPrompt() call below. A solo install keeps the original
+  // single-extension wording; two or more name every installed extension.
+  const STAR_CARD_ID = "tenk-star-prompt";
+  const STAR_REPO = "https://github.com/10k-Reaper/spicetify-extensions";
+  const STAR_BUS = window.__tenkStarBus || (window.__tenkStarBus = { list: [], timer: 0, done: false });
+
+  function starSeen(ext) {
+    try { return !!localStorage.getItem(ext.key); } catch { return true; }
+  }
+
+  function starNames(names) {
+    if (names.length < 2) return names[0] || "";
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
+
+  function starCardStyle() {
+    if (document.getElementById("tenk-star-style")) return;
     const style = document.createElement("style");
-    style.id = id;
+    style.id = "tenk-star-style";
     style.textContent = `
-#${STAR_PROMPT_ID} {
+#${STAR_CARD_ID} {
   position: fixed;
   right: 24px;
   bottom: 24px;
@@ -1065,9 +1168,10 @@
   gap: 10px;
   padding: 16px;
   border-radius: 18px;
-  color: var(--spice-text, #fff);
-  background: var(--spice-card, #181818);
-  border: 1px solid rgba(128, 128, 128, 0.22);
+  color: #fff;
+  background: rgba(18, 18, 24, 0.86);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
   font-family: var(--font-family, inherit);
   opacity: 0;
@@ -1075,31 +1179,32 @@
   transition: opacity 220ms ease, transform 220ms ease;
   pointer-events: none;
 }
-#${STAR_PROMPT_ID}.pa-star-visible {
+#${STAR_CARD_ID}.tenk-star-visible {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
 }
-#${STAR_PROMPT_ID} .pa-star-body {
+#${STAR_CARD_ID} .tenk-star-body {
   min-width: 0;
   flex: 1;
 }
-#${STAR_PROMPT_ID} .pa-star-title {
+#${STAR_CARD_ID} .tenk-star-title {
   font-size: 14px;
   font-weight: 800;
 }
-#${STAR_PROMPT_ID} .pa-star-text {
+#${STAR_CARD_ID} .tenk-star-text {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.45;
-  color: var(--spice-subtext, rgba(255, 255, 255, 0.68));
+  color: rgba(255, 255, 255, 0.68);
 }
-#${STAR_PROMPT_ID} .pa-star-actions {
+#${STAR_CARD_ID} .tenk-star-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
 }
-#${STAR_PROMPT_ID} .pa-star-actions button {
+#${STAR_CARD_ID} .tenk-star-actions button {
   height: 32px;
   padding: 0 12px;
   border: 0;
@@ -1109,15 +1214,15 @@
   font-weight: 700;
   cursor: pointer;
 }
-#${STAR_PROMPT_ID} .pa-star-later {
-  color: var(--spice-subtext, rgba(255, 255, 255, 0.72));
+#${STAR_CARD_ID} .tenk-star-later {
+  color: rgba(255, 255, 255, 0.72);
   background: rgba(255, 255, 255, 0.08);
 }
-#${STAR_PROMPT_ID} .pa-star-star {
-  color: var(--spice-button-text, #000);
-  background: var(--spice-button, #1ed760);
+#${STAR_CARD_ID} .tenk-star-star {
+  color: #101014;
+  background: #fff;
 }
-#${STAR_PROMPT_ID} .pa-star-close {
+#${STAR_CARD_ID} .tenk-star-close {
   width: 24px;
   height: 24px;
   flex: 0 0 auto;
@@ -1127,56 +1232,75 @@
   padding: 0;
   border: 0;
   border-radius: 7px;
-  color: var(--spice-subtext, rgba(255, 255, 255, 0.62));
+  color: rgba(255, 255, 255, 0.62);
   background: transparent;
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
 }
-#${STAR_PROMPT_ID} .pa-star-close:hover {
-  color: var(--spice-text, #fff);
+#${STAR_CARD_ID} .tenk-star-close:hover {
+  color: #fff;
   background: rgba(255, 255, 255, 0.1);
 }
 `;
-    document.head.appendChild(style);
+    (document.head || document.documentElement).appendChild(style);
   }
-  function maybeStarPrompt() {
+
+  function showStarCard() {
+    STAR_BUS.timer = 0;
+    STAR_BUS.done = true;
     try {
-      if (localStorage.getItem(STAR_PROMPT_KEY)) return;
-      localStorage.setItem(STAR_PROMPT_KEY, "1");
-    } catch { return; }
-    if (document.getElementById(STAR_PROMPT_ID)) return;
-    starPromptStyle();
-    const wrap = document.createElement("div");
-    wrap.id = STAR_PROMPT_ID;
-    wrap.setAttribute("role", "dialog");
-    wrap.setAttribute("aria-label", "Enjoying Perf Adviser?");
-    wrap.innerHTML =
-      '<div class="pa-star-body">' +
-      '<div class="pa-star-title">Enjoying Perf Adviser?</div>' +
-      '<div class="pa-star-text">Star the repository to support the project and help others find it.</div>' +
-      '<div class="pa-star-actions">' +
-      '<button type="button" class="pa-star-later">Maybe later</button>' +
-      '<button type="button" class="pa-star-star">Star on GitHub</button>' +
-      "</div></div>" +
-      '<button type="button" class="pa-star-close" aria-label="Close">&times;</button>';
-    // Liquid Lyrics Revival is in the same repository and may show its own
-    // first-install prompt at the same corner. Stack above it rather than
-    // letting two toasts land on top of each other.
-    if (document.getElementById("ll-star-prompt")) wrap.style.bottom = "190px";
-    document.body.appendChild(wrap);
-    requestAnimationFrame(() => wrap.classList.add("pa-star-visible"));
-    const close = () => {
-      wrap.classList.remove("pa-star-visible");
-      setTimeout(() => wrap.remove(), 220);
-    };
-    wrap.querySelector(".pa-star-close").addEventListener("click", close);
-    wrap.querySelector(".pa-star-later").addEventListener("click", close);
-    wrap.querySelector(".pa-star-star").addEventListener("click", () => {
-      window.open("https://github.com/10k-Reaper/spicetify-extensions", "_blank");
-      close();
-    });
+      if (document.getElementById(STAR_CARD_ID) || !document.body) return;
+      const all = STAR_BUS.list.slice();
+      if (!all.length || all.every(starSeen)) return;
+      for (const ext of all) { try { localStorage.setItem(ext.key, "1"); } catch { /* ignore */ } }
+      starCardStyle();
+      const names = all.map((ext) => ext.name);
+      const solo = names.length === 1;
+      const title = solo ? "Enjoying " + names[0] + "?" : "Enjoying these extensions?";
+      const text = solo
+        ? "Star the repository to support the project and help others find it."
+        : "You have " + starNames(names) + " installed. Star the repository to support the project and help others find it.";
+      const card = document.createElement("div");
+      card.id = STAR_CARD_ID;
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-label", title);
+      card.innerHTML =
+        '<div class="tenk-star-body">' +
+        '<div class="tenk-star-title"></div>' +
+        '<div class="tenk-star-text"></div>' +
+        '<div class="tenk-star-actions">' +
+        '<button type="button" class="tenk-star-later">Maybe later</button>' +
+        '<button type="button" class="tenk-star-star">Star on GitHub</button>' +
+        "</div></div>" +
+        '<button type="button" class="tenk-star-close" aria-label="Close">&times;</button>';
+      card.querySelector(".tenk-star-title").textContent = title;
+      card.querySelector(".tenk-star-text").textContent = text;
+      document.body.appendChild(card);
+      requestAnimationFrame(() => card.classList.add("tenk-star-visible"));
+      const close = () => {
+        card.classList.remove("tenk-star-visible");
+        setTimeout(() => card.remove(), 220);
+      };
+      card.querySelector(".tenk-star-close").addEventListener("click", close);
+      card.querySelector(".tenk-star-later").addEventListener("click", close);
+      card.querySelector(".tenk-star-star").addEventListener("click", () => {
+        window.open(STAR_REPO, "_blank");
+        close();
+      });
+    } catch { /* the prompt is optional */ }
   }
+
+  function registerStarPrompt(ext) {
+    try {
+      if (STAR_BUS.done || STAR_BUS.list.some((e) => e.id === ext.id)) return;
+      STAR_BUS.list.push(ext);
+      if (!STAR_BUS.timer) {
+        STAR_BUS.timer = setTimeout(showStarCard, Math.max(0, 3500 - performance.now()));
+      }
+    } catch { /* the prompt is optional */ }
+  }
+  registerStarPrompt({ id: "perf-adviser", name: "Perf Adviser", key: "perf-adviser:star-prompt-v1" });
 
   // Reloads the Spotify window, which re-runs every extension from disk. This
   // is the only reload that does not need the Spicetify CLI; it cannot pick up
@@ -1244,6 +1368,7 @@
     let activeSource = null;
     let stats = new Map();
     let inventory = new Map();
+    let readSites = new Map();
     let frameDeltas = [];
     let lastFrame = 0;
     let longTasks = { count: 0, totalMs: 0, maxMs: 0 };
@@ -1316,11 +1441,92 @@
     }
 
     // ------------------------------------------------------------ forced reads
-    function noteForced(prop, ms) {
+    // A forced read is only useful if it names the code that caused it. The
+    // first stack frame outside this file is the immediate reader; for a scroll
+    // handler that is the function that touched scrollWidth/clientHeight, which
+    // is what a fix has to target. Captured only for reads slower than
+    // FORCED_MS, so a recording pays for a handful of stacks, not thousands.
+    const SITE_RE = /((?:https?|file|spotify):\/\/[^\s)]+?|blob:[^\s)]+?):(\d+):(\d+)/;
+    const SITE_FALLBACK_RE = /([^\s()]+):(\d+):(\d+)\)?$/;
+    function readSite() {
+      let stack = "";
+      try { stack = new Error().stack || ""; } catch { return ""; }
+      for (const line of stack.split("\n").slice(1)) {
+        if (/perf-adviser\.js|pa_/.test(line)) continue;
+        const m = SITE_RE.exec(line);
+        if (m) {
+          const file = baseName(m[1]);
+          if (INFRA.has(file)) continue;
+          return file + ":" + m[2] + ":" + m[3];
+        }
+        const f = SITE_FALLBACK_RE.exec(line.trim());
+        if (f) return baseName(f[1]) + ":" + f[2] + ":" + f[3];
+      }
+      return "";
+    }
+    // The element a slow read was made on, plus the element the pointer is over
+    // at that moment. A call site alone cannot say whether a `scrollWidth` walk
+    // belongs to a card title or a scroll container, and the hovered element
+    // names the trigger when the read is a tooltip/popover positioning pass.
+    // Attributes, classList and textContent do not force layout.
+    function describeEl(el) {
+      if (!el || typeof el.tagName !== "string") return "";
+      try {
+        let s = el.tagName.toLowerCase();
+        if (el.id) s += "#" + el.id;
+        if (el.classList && el.classList.length) s += "." + Array.prototype.slice.call(el.classList, 0, 3).join(".");
+        const tid = el.getAttribute && el.getAttribute("data-testid");
+        if (tid) s += "[" + tid + "]";
+        const role = el.getAttribute && el.getAttribute("role");
+        if (role) s += "[role=" + role + "]";
+        const aria = el.getAttribute && el.getAttribute("aria-label");
+        if (aria) s += " aria=" + aria.replace(/\s+/g, " ").slice(0, 28);
+        let text = "";
+        try { text = (el.textContent || "").replace(/\s+/g, " ").trim(); } catch { text = ""; }
+        if (text) s += ' "' + text.slice(0, 40) + '"';
+        // A read on a plain div inside an ad slot is otherwise anonymous; name
+        // the nearest data-testid so "home-ads-container" shows up in the row.
+        let p = el.parentElement, hops = 0;
+        while (p && hops < 6) {
+          const t = p.getAttribute && p.getAttribute("data-testid");
+          if (t) { s += " (in " + t + ")"; break; }
+          p = p.parentElement; hops++;
+        }
+        return s.slice(0, 150);
+      } catch { return ""; }
+    }
+    function hoveredEl() {
+      try {
+        const list = document.querySelectorAll(":hover");
+        return list.length ? list[list.length - 1] : null;
+      } catch { return null; }
+    }
+    function topKey(map) {
+      let best = "", n = 0;
+      for (const [k, v] of map) if (v > n) { best = k; n = v; }
+      return best;
+    }
+    function noteForced(prop, ms, el) {
       const src = attribute();
       const s = stat(src);
       s.forcedMs += ms; s.forcedCount++; if (ms > s.forcedMax || !s.forcedMax) s.forcedMax = ms;
       s.forcedProps[prop] = (s.forcedProps[prop] || 0) + 1;
+      const site = readSite();
+      const key = prop + "|" + site;
+      let r = readSites.get(key);
+      if (!r && readSites.size < 40) {
+        r = { prop: prop, site: site, source: src, ms: 0, count: 0, max: 0, els: new Map(), hovers: new Map() };
+        readSites.set(key, r);
+      }
+      if (r) {
+        r.ms += ms; r.count++; if (ms > r.max) r.max = ms;
+        const d = describeEl(el);
+        if (d) r.els.set(d, (r.els.get(d) || 0) + 1);
+        if (ms >= 5) {
+          const h = describeEl(hoveredEl());
+          if (h) r.hovers.set(h, (r.hovers.get(h) || 0) + 1);
+        }
+      }
     }
     function installProbes() {
       const getters = [
@@ -1339,7 +1545,7 @@
                 const t = performance.now();
                 const v = g.call(this);
                 const d = performance.now() - t;
-                if (d > FORCED_MS) noteForced(name, d);
+                if (d > FORCED_MS) noteForced(name, d, this);
                 return v;
               },
             });
@@ -1358,7 +1564,7 @@
               const t = performance.now();
               const v = f.apply(this, arguments);
               const d = performance.now() - t;
-              if (d > FORCED_MS) noteForced(name, d);
+              if (d > FORCED_MS) noteForced(name, d, this);
               return v;
             },
           });
@@ -1511,6 +1717,7 @@
       if (recording) return;
       stats = new Map();
       inventory = new Map();
+      readSites = new Map();
       frameDeltas = [];
       lastFrame = 0;
       longTasks = { count: 0, totalMs: 0, maxMs: 0 };
@@ -1551,6 +1758,19 @@
             forcedCount: s.forcedCount,
             forcedBy: topProps(s.forcedProps),
             intervalCalls: (s.kinds.interval && s.kinds.interval.count) || 0,
+          })),
+        readSites: [...readSites.values()]
+          .sort((a, b) => b.ms - a.ms)
+          .slice(0, 8)
+          .map((r) => ({
+            prop: r.prop,
+            site: r.site,
+            el: topKey(r.els),
+            hover: topKey(r.hovers),
+            source: r.source,
+            ms: +r.ms.toFixed(1),
+            count: r.count,
+            max: +r.max.toFixed(1),
           })),
         inventory: [...inventory.values()].sort((a, b) =>
           (b.interval + b.observer + b.listener) - (a.interval + a.observer + a.listener)),
@@ -2125,7 +2345,10 @@
       if (el.classList.contains("marketplaceSnippets") || el.classList.contains("marketplaceCSS")) continue;
       const code = el.textContent || "";
       if (code.length < 120) continue;
-      const label = el.id ? "#" + el.id : "inline <style>";
+      // Name a class-labelled sheet (ad blockers, custom apps) instead of
+      // folding it into "inline <style>", so the signals table names the owner.
+      const cls = el.className && typeof el.className === "string" ? el.className.trim().split(/\s+/)[0] : "";
+      const label = el.id ? "#" + el.id : (cls ? "style." + cls : "inline <style>");
       srcs.push({ kind: "style", name: label, code });
     }
     const out = [];
@@ -2195,6 +2418,7 @@
       offscreen: !!state.offscreen,
       offscreenPaused: document.querySelectorAll("." + OFFSCREEN_CLASS).length,
       offscreenWatched: offscreen.targets.size,
+      media: mediaScan(),
       coverRotating: !!coverName,
       coverName,
       coverSource: coverName ? animationSource(coverName, css) : null,
@@ -3207,6 +3431,16 @@
         action: "Turn on 'Sticky header blur' in One-click fixes. If it is already on, some other extension or snippet is re-adding the blur.",
       });
     }
+    const hiddenAd = ((s.media && s.media.containers) || []).find((c) => !c.visible && c.playing > 0);
+    if (hiddenAd) {
+      recs.push({
+        severity: "medium",
+        title: "A hidden ad slot is playing video",
+        body: hiddenAd.label + " is not visible" + (hiddenAd.text ? ' ("' + hiddenAd.text + '")' : "") +
+          " but keeps " + hiddenAd.playing + " video(s) playing. That decoding and the layout reads it triggers can cost frames while you scroll.",
+        action: "The slot is hidden by Spotify, your theme or an ad blocker; the video still belongs to Spotify's ad manager. Record a profile to see whether its decoding shows up, then decide at the blocker. Perf Adviser does not hide, remove or pause it.",
+      });
+    }
     if (s.cssEditorChars > 0) {
       recs.push({
         severity: "low",
@@ -3337,6 +3571,11 @@
     if (p) {
       lines.push("Profile: " + (p.recordedMs / 1000).toFixed(1) + " s" + (p.fps ? ", " + p.fps.avg + " fps, " + p.longTasks.count + " long tasks (max " + p.longTasks.maxMs + " ms)" : ""));
       p.sources.slice(0, 10).forEach((x) => lines.push("  " + x.source + ": " + x.totalMs + " ms in " + x.calls + " calls, max " + x.maxMs + " ms" + (x.forcedCount ? ", forced " + x.forcedMs + " ms" : "")));
+      if (p.readSites && p.readSites.length) {
+        lines.push("  slowest forced reads:");
+        p.readSites.forEach((x) => lines.push("    " + x.prop + " " + x.ms + " ms in " + x.count + ", max " + x.max + " ms - " + (x.site || "no stack") + " [" + x.source + "]" +
+          (x.el ? " on " + x.el : "") + (x.hover ? "; hover " + x.hover : "")));
+      }
       lines.push("Registered since load:");
       p.inventory.slice(0, 10).forEach((x) => lines.push("  " + x.source + ": intervals " + x.interval + ", observers " + x.observer + " (broad " + x.broadObserver + "), hot listeners " + x.listener));
     }
@@ -3385,6 +3624,14 @@
     }
     if (s.animations && s.animations.length) {
       lines.push("Infinite animations: " + s.animations.slice(0, 8).map((a) => a.name + " on " + a.target + " (" + a.state + ")").join(", "));
+    }
+    if (s.media && s.media.containers && s.media.containers.length) {
+      lines.push("Ad / media containers: " + s.media.containers.map((c) =>
+        c.label + " visible=" + c.visible + " videos=" + c.videos + " playing=" + c.playing + (c.text ? ' "' + c.text + '"' : "")).join("; "));
+    }
+    if (s.media && s.media.videos && s.media.videos.length) {
+      lines.push("Video elements: " + s.media.videos.map((v) =>
+        v.label + " visible=" + v.visible + " " + (v.paused ? "paused" : "playing") + " " + v.w + "x" + v.h).join("; "));
     }
     if (s.css && s.css.length) {
       lines.push("CSS sources by signal:");
@@ -3535,9 +3782,31 @@
     env.appendChild(row("Rotating cover", s.coverRotating
       ? (s.coverPause ? "paused by fix" : "animating") + (s.coverSource ? " - from " + s.coverSource.name : "")
       : "not present", s.coverRotating && !s.coverPause ? C.amber : C.green));
+    const mediaEnv = s.media || { containers: [], videos: [] };
+    const hiddenAdPlaying = (mediaEnv.containers || []).reduce((n, c) => n + (!c.visible ? c.playing : 0), 0);
+    if ((mediaEnv.containers || []).length || (mediaEnv.videos || []).length) {
+      env.appendChild(row("Ad / video slots",
+        (mediaEnv.containers.length ? mediaEnv.containers.length + " slot(s)" : "none") +
+        (hiddenAdPlaying ? ", " + hiddenAdPlaying + " hidden video playing" : ""),
+        hiddenAdPlaying ? C.amber : C.green));
+    }
     env.appendChild(row("Injected CSS", s.cssOff ? "paused by master switch" : "active", s.cssOff ? C.amber : C.green));
     env.appendChild(row("CSS editor", s.cssEditorChars == null ? "unknown" : s.cssEditorChars ? s.cssEditorChars + " chars" : "empty", s.cssEditorChars ? C.amber : C.green));
     env.appendChild(row("Page zoom", (s.zoom.level == null ? "unknown" : zoomPct(s.zoom.level)) + " / DPR " + s.zoom.dpr.toFixed(3), s.zoom.level === 0 ? C.green : C.amber));
+    if ((mediaEnv.containers || []).length) {
+      env.appendChild(h("div", `font-size:11px;color:${C.sub};margin-top:6px;`, "Ad / media containers (named by the scan)"));
+      env.appendChild(miniTable(
+        ["slot", "visible", "videos", "playing", "text"],
+        mediaEnv.containers.map((c) => [c.label, c.visible ? "yes" : "no", String(c.videos), String(c.playing), c.text || "-"])
+      ));
+    }
+    if ((mediaEnv.videos || []).length) {
+      env.appendChild(h("div", `font-size:11px;color:${C.sub};margin-top:6px;`, "Video elements"));
+      env.appendChild(miniTable(
+        ["video", "visible", "state", "size"],
+        mediaEnv.videos.map((v) => [v.label, v.visible ? "yes" : "no", v.paused ? "paused" : "playing", v.w + "x" + v.h])
+      ));
+    }
     body.appendChild(env);
 
     // Generic CSS inventory: every snippet, the theme and extension <style>
@@ -3840,6 +4109,20 @@
           ["file", "script ms", "forced ms", "entries"],
           p.loaf.scripts.map((x) => [x.source, x.ms, x.forcedMs, x.count])
         ));
+      }
+      if (p.readSites && p.readSites.length) {
+        pCard.appendChild(h("div", `font-size:11px;color:${C.sub};margin-top:4px;`, "Slowest forced layout reads (caller from stack)"));
+        pCard.appendChild(miniTable(
+          ["read", "caller", "ms", "count", "max"],
+          p.readSites.map((x) => [x.prop, x.site || "(no stack)", x.ms, x.count, x.max])
+        ));
+        if (p.readSites.some((x) => x.el || x.hover)) {
+          pCard.appendChild(h("div", `font-size:11px;color:${C.sub};margin-top:4px;`, "Element behind each slow read (most frequent)"));
+          pCard.appendChild(miniTable(
+            ["read", "measured element", "hovered element"],
+            p.readSites.map((x) => [x.prop, x.el || "-", x.hover || "-"])
+          ));
+        }
       }
     }
     oBody.appendChild(pCard);
@@ -4346,7 +4629,5 @@
       },
     };
 
-    await sleep(2600);
-    maybeStarPrompt();
   })();
 })();
