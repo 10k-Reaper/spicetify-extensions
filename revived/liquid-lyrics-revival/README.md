@@ -55,6 +55,8 @@ In accordance with AGPL-3.0, the changes in this fork are marked here:
   playlist, and confirms the result with a toast that also appears in
   fullscreen. Folder headers stay pinned at the top while you scroll through
   that folder and give way when you reach the next one.
+- The add-to-playlist button is now available in the normal lyrics view too, not
+  only in fullscreen and cinema. The volume slider still appears only there.
 - Added a one-time "star the repository" prompt on first install. It is shared
   with the other extensions from this repository: one card lists whichever are
   installed, and each records itself in its own key (for this extension,
@@ -156,11 +158,11 @@ the moment you move the mouse. The cursor goes with it, and the delay is adjusta
 track detail can fade out separately, so you can keep the song name and drop the album.
 
 Player controls appear in the control pill automatically in fullscreen, so play, pause and
-skip stay within reach even when the song card sits far off to one side. The same pill adds a
-volume slider and an add-to-playlist picker in fullscreen and cinema. The picker shows album
-art and folders, lets you tick several playlists and add to them together, asks before adding
-a song that is already in one, and shows the result without leaving fullscreen. Folder headers
-stay pinned at the top while you scroll that folder's playlists.
+skip stay within reach even when the song card sits far off to one side. The pill includes an
+add-to-playlist picker in every view, plus a volume slider in fullscreen and cinema. The picker
+shows album art and folders, lets you tick several playlists and add to them together, asks
+before adding a song that is already in one, and shows the result without leaving fullscreen.
+Folder headers stay pinned at the top while you scroll that folder's playlists.
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/aad14920-2ff9-43e3-828f-22e73c4f89e2" width="100%">
