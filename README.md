@@ -13,6 +13,17 @@ Finds what makes Spotify's Home page stutter and applies reversible CSS fixes.
 To use: install it from the Spicetify Marketplace, or follow the install steps
 in [docs/perf-adviser.md](docs/perf-adviser.md).
 
+### [Adblock Lite](docs/adblock-lite.md)
+
+A lighter Adblockify alternative: one early CSS rule, live ad-slot clearing,
+and optional plan and feature overrides. Every feature has a switch in the
+settings panel.
+
+To use: download
+[`adblock-lite.js`](https://github.com/10k-Reaper/spicetify-extensions/releases/latest/download/adblock-lite.js)
+from the latest release, install it from the Spicetify Marketplace, or follow
+the install steps in [docs/adblock-lite.md](docs/adblock-lite.md).
+
 ### [Liquid Lyrics Revival](revived/liquid-lyrics-revival/README.md)
 
 Word-by-word synced lyrics, fullscreen lyrics, romanization, and an expandable
@@ -40,8 +51,9 @@ install steps in [revived/liquid-lyrics-revival/README.md](revived/liquid-lyrics
 
 This repository has two license scopes:
 
-- Root-level files (`perf-adviser.js`, the root `README.md`, `manifest.json`,
-  `docs/`, `tests/`, and `scripts/`) are MIT-licensed. See [LICENSE](LICENSE).
+- Root-level files (`perf-adviser.js`, `adblock-lite.js`, the root `README.md`,
+  `manifest.json`, `docs/`, `tests/`, and `scripts/`) are MIT-licensed. See
+  [LICENSE](LICENSE).
 - `revived/liquid-lyrics-revival/` is AGPL-3.0. See
   [its LICENSE](revived/liquid-lyrics-revival/LICENSE) and
   [NOTICE.md](revived/liquid-lyrics-revival/NOTICE.md).

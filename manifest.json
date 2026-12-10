@@ -21,5 +21,16 @@
       { "name": "10k-Reaper", "url": "https://github.com/10k-Reaper" }
     ],
     "tags": ["lyrics", "revived", "liquid", "fullscreen", "spicetify", "smooth", "animated"]
+  },
+  {
+    "name": "Adblock Lite",
+    "description": "A lighter Adblockify alternative: hides ad elements with one early CSS rule, clears ad slots as they arrive, and offers optional product-state, playtime and feature-flag overrides. Every feature has its own switch in the settings panel.",
+    "preview": "adblock-lite-preview.png",
+    "main": "adblock-lite.js",
+    "readme": "docs/adblock-lite.md",
+    "authors": [
+      { "name": "10k-Reaper", "url": "https://github.com/10k-Reaper" }
+    ],
+    "tags": ["adblock", "ads", "advertising", "blocker", "adblockify", "spotify"]
   }
 ]
