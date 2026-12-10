@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          for f in perf-adviser.js revived/liquid-lyrics-revival/liquid-lyrics-revival.js manifest.json; do
+          for f in perf-adviser.js adblock-lite.js revived/liquid-lyrics-revival/liquid-lyrics-revival.js manifest.json; do
             curl -s "https://purge.jsdelivr.net/gh/10k-Reaper/spicetify-extensions@main/$f"
             echo
           done
