@@ -32,5 +32,16 @@
       { "name": "10k-Reaper", "url": "https://github.com/10k-Reaper" }
     ],
     "tags": ["adblock", "ads", "advertising", "blocker", "adblockify", "spotify"]
+  },
+  {
+    "name": "Marketplace Favorites",
+    "description": "Star cards in Spicetify Marketplace and sort favorites first. Favorites stay local, can be exported as JSON, and can optionally back up to private playlists in your Spotify account.",
+    "preview": "marketplace-favorites-preview.png",
+    "main": "marketplace-favorites.js",
+    "readme": "docs/marketplace-favorites.md",
+    "authors": [
+      { "name": "10k-Reaper", "url": "https://github.com/10k-Reaper" }
+    ],
+    "tags": ["marketplace", "favorites", "star", "sort", "bookmarks", "extension"]
   }
 ]
