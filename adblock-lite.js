@@ -1,57 +1,50 @@
-// adblock-lite.js - a small Spotify ad blocker for Spicetify.
+// adblock-lite.js - a small Spotify ad blocker for Spicetify (v0.4.0).
 //
-// v0.4.0 - adds a lazy settings panel (profile menu -> "Adblock Lite").
+// Why: Adblockify works, but it does more than it needs to. On every launch it
+// executes every rspack module to find the ad clients, holds back its hide rule
+// until those clients exist (so an ad can paint first), re-runs the whole
+// reconfigure (playtime, spoof, disable every manager) on every slot event, and
+// re-applies writes unconditionally.
 //
-// Why this exists
-//   The Marketplace "Adblockify" extension works, but it is heavier than an ad
-//   blocker needs to be: at every launch it executes every rspack module to
-//   find the internal ad clients, waits for those clients before injecting its
-//   hide rule (so an ad can paint first), re-runs the full reconfigure
-//   (playtime, spoof, disable every manager) on every slot event, and re-applies
-//   writes unconditionally.
-//
-// What this does instead
-//   1. Injects one CSS rule as soon as the script runs, using only stable
-//      attributes (data-testid, ids, Spotify class names). No hashed classes,
-//      no :has(), so it is live before the Home feed renders.
-//   2. Waits (bounded, 10 s) for Spicetify.Platform.AdManagers and calls the
-//      managers' own disable() hooks once.
+// What this does instead:
+//   1. Injects one CSS rule as soon as the script runs, from stable attributes
+//      only (data-testid, ids, Spotify class names). No hashed classes and no
+//      :has(), so it is live before the Home feed renders.
+//   2. Waits up to 10 s for Spicetify.Platform.AdManagers, then calls each
+//      manager's own disable() hook once.
 //   3. Clears the ad slots once, then subscribes to each slot so an ad that
-//      arrives later (track boundaries) is cleared when it is delivered. The
-//      slot handler only clears; it never re-runs the full reconfigure.
-//   4. Slot list comes from sp://ads/v1/slots (falls back to a static list).
-//   5. Premium product-state spoof, negative playtime and feature-flag
-//      overrides are each applied once, writing only what differs. A busy flag
-//      swallows the echo of our own product-state write.
+//      arrives later (track boundaries) is cleared on delivery. The slot
+//      handler only clears; it never re-runs the full reconfigure.
+//   4. Gets the slot list from sp://ads/v1/slots, with a static fallback.
+//   5. Applies the premium product-state spoof, negative playtime and
+//      feature-flag overrides once each, writing only what differs. A busy
+//      flag swallows the echo of our own product-state write.
 //   6. After startup, on idle, finds the ads Esperanto clients by scanning
-//      module SOURCE text (no execution of unrelated modules), then uses them
-//      for clearAllAds and a per-slot settings rewrite.
-//   7. Settings panel: built only when opened, so it costs nothing at startup.
-//      Every feature above has a toggle (all on by default), a pause-all
-//      switch, the installed version and a copyable status report.
+//      module source text (no executing unrelated modules) and uses them for
+//      clearAllAds and a per-slot settings rewrite.
+//   7. Builds the settings panel (profile menu -> "Adblock Lite") only when it
+//      is opened, so it costs nothing at startup. Every feature above has a
+//      toggle (all on by default), plus pause-all, the installed version and a
+//      copyable status report.
 //
-// What it deliberately does NOT do
-//   - no execution of every webpack module, no MutationObserver, no interval
-//     (the panel runs one 1 s refresh timer, only while it is open)
-//   - no steady-state polling; everything is one-shot or event-driven
-//   - no network requests, no file writes
-//   - no CSS for other extensions or themes; it only adds its own rule
-//   - no :has() rules or hashed class names (costly / stale every build)
+// What it avoids: executing every webpack module, MutationObservers, steady
+// polling (the only timer is a 1 s refresh while the panel is open), network
+// requests, file writes, CSS for other extensions or themes, and :has() or
+// hashed class names (costly, and stale every build).
 //
-// NOTE: this changes what Spotify's client believes about your plan (product
-// state spoof, playtime, feature flags). That is against Spotify's terms of
-// service. Each part can be switched off in the settings panel.
+// Heads up: this changes what Spotify's client believes about your plan
+// (product-state spoof, playtime, feature flags). That is against Spotify's
+// terms of service. Each part can be switched off in the settings panel.
 //
-// Install:
-//   Marketplace -> Extensions -> "Adblock Lite", or copy adblock-lite.js to
-//   %APPDATA%\spicetify\Extensions\ and run
-//     spicetify config extensions adblock-lite.js
-//     spicetify apply
+// Install: Marketplace -> Extensions -> "Adblock Lite", or copy this file to
+// %APPDATA%\spicetify\Extensions\ and run
+//   spicetify config extensions adblock-lite.js
+//   spicetify apply
 // Uninstall:
 //   spicetify config extensions adblock-lite.js-
 //   spicetify apply -n
-// Remove the Marketplace "Adblockify" extension as well; running both is
-// redundant and the settings panel warns when it detects it.
+// Remove Marketplace's "Adblockify" too. Running both is redundant, and the
+// panel warns when it detects it.
 (function AdblockLite() {
   "use strict";
   if (window.__adblockLite) return;
@@ -62,9 +55,9 @@
   const STORE_KEY = "adblock-lite:state";
   const ESPERANTO_DELAY_MS = 5000;
 
-  // ------------------------------------------------------------ settings
-  // All on by default. `live` = applies immediately; otherwise it is read at
-  // startup and needs a Spotify reload to change.
+  // settings
+  // Everything is on by default. `live` means the change applies immediately;
+  // otherwise it's read at startup and needs a Spotify reload.
   const DEFAULTS = {
     paused: false,
     css: true,
@@ -143,7 +136,7 @@
   const cfg = loadConfig();
   let ranCfg = null; // snapshot of cfg when boot() ran; used for "reload needed"
 
-  // ---------------------------------------------------------------- CSS
+  // CSS
   const AD_SELECTORS = [
     // Home feed ad card / slot
     '[data-testid="home-ads-container"]',
@@ -182,8 +175,8 @@
     'a[href^="https://www.spotify.com/premium"]',
   ];
 
-  // Never hide these: hiding a skip/control button would trap the user in an
-  // ad rather than remove it.
+  // Never hide these. Hiding a skip or control button would trap the user in
+  // the ad instead of removing it.
   //   skippable-ad-skip-button, skippable-ad-circle-timer, skippable-ad-delay,
   //   button-like-ad, button-dislike-ad, ad-controls
 
@@ -228,7 +221,7 @@
     document.addEventListener("DOMContentLoaded", injectCSS, { once: true });
   }
 
-  // ------------------------------------------------------------- state
+  // state
   const handled = new WeakSet();
   const subscriptions = []; // product-state subscriptions
   const slotSubs = [];      // per-slot subscriptions (cancellable)
@@ -265,7 +258,7 @@
     "podcast-creator-sponsorship-2",
   ];
 
-  // ------------------------------------------------------- manager disable
+  // manager disable
   function disableManager(manager, method) {
     if (!manager || typeof manager !== "object" || handled.has(manager)) return;
     const fn = manager[method || "disable"];
@@ -281,7 +274,7 @@
     try { return A.audio && A.audio.inStreamApi && A.audio.inStreamApi.adsCoreConnector; } catch { return null; }
   }
 
-  // ----------------------------------------------------------- slot ids
+  // slot ids
   let slotIdsPromise = null;
   function getSlotIds() {
     if (slotIdsPromise) return slotIdsPromise;
@@ -304,7 +297,7 @@
     return slotIdsPromise;
   }
 
-  // ------------------------------------------------------ clearing slots
+  // clearing slots
   function clearAdSlots(A, ids) {
     const conn = connector(A);
     if (!conn) return;
@@ -382,7 +375,7 @@
     subscribed.clear();
   }
 
-  // ----------------------------------------------- product state spoof
+  // product state spoof
   const WANT_STATE = { ads: "0", catalogue: "premium", product: "premium", type: "premium" };
   let spoofBusy = false;
 
@@ -420,7 +413,7 @@
     } catch { playtimeDone = false; }
   }
 
-  // ------------------------------------------------------ feature flags
+  // feature flags
   const FLAGS = {
     enableEsperantoMigration: true,
     enableInAppMessaging: false,
@@ -465,9 +458,9 @@
     } catch { /* ignore */ }
   }
 
-  // -------------------------------------------- lazy Esperanto clients
+  // lazy Esperanto clients
   // Finds the ads Esperanto service classes by scanning module source text and
-  // executing ONLY the modules that mention them (a few dozen, not thousands).
+  // executing only the modules that mention them (a few dozen, not thousands).
   const esperanto = { loaded: false, slots: null, settings: null, testing: null };
   let esperantoPromise = null;
 
@@ -575,7 +568,7 @@
     ).catch(() => {});
   }
 
-  // ------------------------------------------------------------- boot
+  // boot
   function slotPass(A) {
     getSlotIds().then((ids) => {
       if (cfg.paused || !cfg.slots) return;
@@ -631,7 +624,7 @@
   }
 
   // Re-run when Spotify changes the product state (login, plan change, manager
-  // rebuilt). Event-driven. Ignores the initial emit and our own spoof echo.
+  // rebuilt). Event-driven; skips the initial emit and the echo of our own spoof.
   function onProductChange() {
     if (cfg.paused) return;
     if (Date.now() - startedAt < 3000) return;
@@ -661,7 +654,7 @@
   }
 
   // Applies a settings change. CSS and slot watching switch live; the rest are
-  // read at startup (the panel says so and offers a reload).
+  // read at startup, so the panel says so and offers a reload.
   function setOption(key, value) {
     if (!Object.prototype.hasOwnProperty.call(DEFAULTS, key)) return;
     cfg[key] = !!value;
@@ -691,8 +684,8 @@
     return false;
   }
 
-  // ----------------------------------------------------- settings panel
-  // Nothing below runs until the person opens the panel.
+  // settings panel
+  // Nothing below runs until the panel is opened.
   function adblockifyDetected() {
     try { return !!document.querySelector("style.adblockify"); } catch { return false; }
   }
@@ -912,12 +905,12 @@
   }
   registerMenu(0);
 
-  // ------------------------------------------------------ shared star prompt
-  // Every extension from this repository registers itself here; the first to
-  // load owns one timer and draws a single card. Dismissing or starring the
-  // card marks all listed extensions as asked. A future extension only needs
-  // the registerStarPrompt() call below. A solo install keeps the original
-  // single-extension wording; two or more name every installed extension.
+  // shared star prompt
+  // Every extension from this repo registers here. The first one to load owns
+  // the single timer and draws one card listing whichever are installed (a solo
+  // install keeps the single-extension wording). Dismissing or starring marks
+  // all of them as asked. A new extension only needs the registerStarPrompt()
+  // call below.
   const STAR_CARD_ID = "tenk-star-prompt";
   const STAR_REPO = "https://github.com/10k-Reaper/spicetify-extensions";
   const STAR_BUS = window.__tenkStarBus || (window.__tenkStarBus = { list: [], timer: 0, done: false });
@@ -1080,7 +1073,7 @@
   }
   registerStarPrompt({ id: "adblock-lite", name: "Adblock Lite", key: "adblock-lite-star-prompt-v1" });
 
-  // -------------------------------------------------------------- start
+  // start
   try {
     if (window.Spicetify && Spicetify.Events && Spicetify.Events.platformLoaded && Spicetify.Events.platformLoaded.on) {
       Spicetify.Events.platformLoaded.on(applyManagers);

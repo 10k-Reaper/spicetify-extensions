@@ -1,58 +1,57 @@
-// perf-adviser.js - performance adviser for Spicetify.
+// perf-adviser.js - finds out why Spotify scrolls badly and offers CSS fixes.
 //
-// What it does
-//   - injects two measured, individually switchable fixes (the recommended set):
-//       1. removes the sticky-header backdrop blur (opaque theme background)
-//       2. hides the Home card play button only while scrolling (its tooltip
-//          is repositioned on every scroll frame)
-//   - one opt-in override for a rotating .cover-art animation. The rotation is
-//     normally added by a snippet/theme the user installed, so the panel first
-//     names that source and suggests disabling it; pausing it here is only a
-//     fallback for people who want to keep the effect.
-//   - one opt-in override for endless animations whose element is offscreen:
-//     they are paused through an IntersectionObserver and resume as soon as
-//     they scroll into view. Measured +7.4 fps on Home here; visible motion is
-//     never paused.
-//   - one optional cosmetic bundle (marketplace card border, active-button
-//     colour, 72 px player bar) - not a performance fix, off by default
+// Recommended fixes (each is its own toggle):
+//   - drop the sticky-header backdrop blur
+//   - hide the Home card play button while Home is scrolling, because its
+//     tooltip gets repositioned on every scroll frame
+//
+// Opt-in extras:
+//   - pause a rotating .cover-art animation. A snippet or theme usually adds
+//     it, so the panel names that source first; pausing here is for people who
+//     want to keep the effect.
+//   - pause endless animations while their element is offscreen (an
+//     IntersectionObserver resumes them as they scroll into view). Measured
+//     +6.4 fps median on Home. Visible motion is never paused.
+//   - a cosmetic bundle (Marketplace card border, active-button colour, 72 px
+//     player bar). Not a performance fix.
+//   - runtime CSS patches for :has(). Chromium treats every live :has() rule as
+//     a document-wide invalidation source, so a hover can restyle much more of
+//     the page than the control under the cursor. The patch engine mirrors the
+//     two global :has() anchors that track-peek installs and parks :has() rules
+//     that currently match nothing, restoring each one when its target
+//     appears. It narrows the work but can't remove Spotify's own card
+//     re-render.
+//
+// Diagnostics:
+//   - a scroll FPS test
+//   - a profiler: record, scroll, stop, and see the cost by extension/script.
+//     The biggest non-Spotify sources become findings automatically.
+//   - a generic scan of the environment (Marketplace extensions, snippets,
+//     theme, every CSS source, running animations, header blur, zoom, CSS
+//     Editor leftovers). There is no list of names to keep up to date.
 //   - a guided bisect that can open Marketplace -> Installed and outline the
-//     cards for the current round. It never toggles anything itself.
-//   - runtime CSS patches: Chromium treats every live :has() rule as a
-//     document-wide invalidation source, so a hover can restyle more of the
-//     page than the control under the cursor. The patch engine mirrors the two
-//     global :has() anchors installed by track-peek and parks :has() rules that
-//     currently match nothing, restoring each one as soon as its target appears.
-//     It narrows that work but cannot remove Spotify's own card re-render.
-//   - scans the live environment generically: installed Marketplace
-//     extensions/snippets/theme, every CSS source (rule counts, :has(), blur,
-//     infinite animations), running animations and their source, header blur,
-//     page zoom and CSS-editor leftovers. No name has to be on a list.
-//   - runs a scroll FPS test inside Spotify
-//   - includes a profiler: start recording, scroll, stop, and see cost
-//     attributed by extension/script; the biggest non-Spotify sources then
-//     become findings automatically
-//   - shows a one-time first-install prompt that points at the repository's
-//     Star button (it only opens a page when the user presses Star)
+//     cards for the current round
+//   - a one-time first-install prompt pointing at the repo's Star button. It
+//     only opens a page if you press Star.
 //
-// What it never does
-//   - it does not disable, uninstall or update any extension/snippet/theme
-//   - it makes no network requests
-//   - it does not touch Spotify's own files
-//   - it does not poll on a timer; the patch engine wakes on DOM mutations and
-//     only re-checks rules whose precondition was touched. The one timed retry is
-//     a short re-park loop that runs only while a revived rule is still live.
-//     The offscreen-animation switch, only while it is on, refreshes its element
-//     list on route changes, when the panel opens and on three one-shot delays.
+// What it doesn't do:
+//   - disable, uninstall or update any extension, snippet or theme
+//   - make network requests or touch Spotify's own files
+//   - poll on a timer. The patch engine wakes on DOM mutations and rechecks only
+//     rules whose precondition was touched. The exceptions are a short re-park
+//     retry that runs only while a restored rule is still live, and, only while
+//     the offscreen switch is on, a refresh of its element list on route
+//     changes, on panel open and after three one-shot delays.
 //
-// Master switch: "Pause all fixes" in the panel stops every injected rule and
-// makes the runtime patches inactive, while remembering each fix's own on/off
-// choice. Fix state is stored in localStorage["perf-adviser:state"].
+// "Pause all fixes" in the panel stops every injected rule and makes the
+// runtime patches inactive, while remembering each fix's own on/off choice.
+// State lives in localStorage["perf-adviser:state"].
 //
 // Uninstall:
 //   spicetify config extensions perf-adviser.js-
 //   spicetify apply -n
 // (or delete %APPDATA%\spicetify\Extensions\perf-adviser.js and remove it from
-//  the `extensions` line in config)
+// the `extensions` line in the config)
 (function PerfAdviser() {
   "use strict";
   if (window.__perfAdviser) return;
@@ -65,10 +64,9 @@
   const PANEL_MODAL = "perf-adviser-modal";
   let navSubscribed = false;
 
-  // The panel uses Spotify's PopupModal, whose surface is translucent
-  // While the panel is open we
-  // give both modal layers an opaque version of that same theme colour, so text
-  // stays readable over any page behind it.
+  // The panel lives in Spotify's PopupModal, whose surface is translucent. While
+  // the panel is open both modal layers get an opaque version of the same theme
+  // colour, so text stays readable over whatever page is behind it.
   const PANEL_CSS = `
 .${PANEL_MODAL} {
   background-color: var(--perf-adviser-surface, #121212) !important;
@@ -76,14 +74,14 @@
 }
 `;
 
-  // ---------------------------------------------------------------- CSS blocks
-  // Each fix is a separate block so it can be measured and disabled on its own.
-  // Every rule is scoped to Spotify's own class names and is reversible.
+  // CSS blocks
+  // Each fix is its own block so it can be measured and switched off on its own.
+  // Every rule is scoped to Spotify's class names and is reversible.
 
-  // 1. Sticky header surfaces: drop the per-frame backdrop blur and use an opaque,
-  //    theme-coloured background so scrolling content does not show through.
-  //    Measured +5.8 fps on Home on top of the card fix;
-  //    on its own the gain is within noise (+1.5 fps).
+  // 1. Sticky header: drop the per-frame backdrop blur and use an opaque,
+  //    theme-coloured background so scrolled content doesn't show through.
+  //    +5.8 fps on Home on top of the card fix; on its own it's within noise
+  //    (+1.5 fps).
   const HEADER_CSS = [
     "/* Perf Adviser fix 1: remove the sticky-header backdrop blur. */",
     ":root { --header-filters: none !important; }",
@@ -105,25 +103,24 @@
   ];
 
   // 2. Spotify mounts a tippy tooltip on the card's hover play button and
-  //    repositions it on every scroll event. Hiding the button only while
-  //    scrolling keeps it usable at rest and scoped to Home (Marketplace
-  //    install/uninstall buttons use the same class and must not be touched).
-  //    Measured +38.5 fps median (3 paired 8 s runs, pointer on a card
-  //    play button so its tooltip is mounted).
-  //    The class goes on the Home page root, not <html>: scrolling anything
-  //    else (Now Playing lyrics, a playlist, Library) must not hide it.
+  //    repositions it on every scroll event. Hiding the button only while Home
+  //    scrolls keeps it usable at rest. It has to stay scoped to Home because
+  //    Marketplace's install/uninstall buttons use the same class.
+  //    +38.5 fps median (3 paired 8 s runs, pointer on a card play button so
+  //    its tooltip is mounted).
+  //    The class goes on the Home page root, not <html>, so scrolling anything
+  //    else (Now Playing lyrics, a playlist, the Library) doesn't hide it.
   const CARDPLAY_CSS = [
     "/* Perf Adviser fix 2: hide the Home card play button only while Home scrolls. */",
     "[data-testid=\"home-page\"]." + SCROLL_CLASS + " .main-card-PlayButtonContainer { display: none !important; }",
   ].join("\n");
 
-  // 3. OPT-IN override. Many themes/snippets put a slow full rotation on
-  //    .cover-art. That element also carries clip-path and border-radius, so
-  //    Chromium cannot composite the transform and runs it on the main thread
-  //    every frame. The rotation is decorative; removing the snippet/theme that
-  //    adds it is the clean fix, so this only runs when the user turns it on.
-  //    Pausing it keeps the circular crop; measured +37.1 fps median on
-  //    Home (3 paired 8 s runs) when the rotation was active.
+  // 3. Opt-in. Many themes and snippets put a slow full rotation on .cover-art.
+  //    That element also has clip-path and border-radius, so Chromium can't
+  //    composite the transform and runs it on the main thread every frame.
+  //    Removing the snippet or theme that adds it is the cleaner fix, so this
+  //    only runs when the user turns it on. Pausing keeps the circular crop.
+  //    +37.1 fps median on Home (3 paired 8 s runs) with the rotation active.
   const COVER_CSS = [
     "/* Perf Adviser fix 3: pause the decorative rotating cover art. */",
     ".cover-art,",
@@ -133,14 +130,14 @@
     "}",
   ].join("\n");
 
-  // Cosmetic bundle. Theme-specific, not a measured performance win, so it is off by default and never part of the
-  // recommended preset.
+  // Cosmetic bundle. Theme-specific and not a measured performance win, so it
+  // is off by default and never part of the recommended preset.
   const THEME_CSS = [
     "/* Perf Adviser optional theme tweaks (cosmetic, not a performance fix). */",
-    // Marketplace's own route stylesheet is injected after this one and also
+    // Marketplace's route stylesheet is injected after this one and also
     // targets .marketplace-card--installed, so the border needs !important to
-    // win over its 1px green border. Same for the root variable: colors.css is
-    // later in the document, so :root:root raises specificity above it.
+    // beat its 1px green one. Same story for the root variable: colors.css comes
+    // later in the document, so :root:root bumps specificity above it.
     ".marketplace-card--installed {",
     "  flex: 0 !important;",
     "  -webkit-box-flex: 0 !important;",
@@ -150,11 +147,11 @@
     ".main-nowPlayingBar-nowPlayingBar:not(#a):not(#b) { height: 72px !important; }",
   ].join("\n");
 
-  // ---------------------------------------------------------------- state
-  // Recommended set: the two fixes that measured a clear win on their own.
+  // state
+  // Recommended set: the two fixes that showed a clear win on their own.
   // coverPause is opt-in because the rotation almost always comes from a
-  // snippet/theme the user installed - naming and removing the source is the
-  // honest fix, and the toggle exists for people who want to keep the look.
+  // snippet or theme the user installed. Removing that source is the real fix;
+  // the toggle is for people who want to keep the look.
   // themeTweaks is cosmetic and stays off unless the user turns it on.
   const DEFAULTS = {
     headerFix: true,
@@ -192,15 +189,15 @@
   }
   const state = loadState();
 
-  // ---------------------------------------------------- author mode (opt-in)
-  // A registration inventory for extension authors: it records who registered
-  // an interval, a MutationObserver (target + options) and listeners for hot
-  // events, with stack attribution at registration time. Nothing is timed while
-  // idle. During an author check the same wrappers time those callbacks, which
-  // is the only way to time handlers an extension registered at startup (the
-  // profiler can only time registrations made after it starts).
-  // It is installed at load, so it can only see extensions loaded after this
-  // one - Perf Adviser must be first in the extensions list. Off by default.
+  // author mode (opt-in)
+  // Registration inventory for extension authors. It records who registered an
+  // interval, a MutationObserver (target + options) or a listener for a hot
+  // event, with a stack taken at registration time. Nothing is timed while idle.
+  // During an author check the same wrappers time those callbacks. That is the
+  // only way to time handlers an extension registered at startup, since the
+  // profiler can only time registrations made after it starts.
+  // It installs at load, so it only sees extensions loaded after this one:
+  // Perf Adviser has to be first in the extensions list. Off by default.
   const author = (() => {
     const enabled = !!state.authorMode;
     const HOT = new Set(["scroll", "wheel", "mousewheel", "mousemove", "mouseover", "pointermove", "pointerover", "touchmove", "touchstart", "resize"]);
@@ -391,13 +388,13 @@
   // panel) from being installed; the pause switch only disables effects.
   try { applyInjectedFixes(); } catch (e) { console.warn("Perf Adviser: could not restore injected CSS", e); }
 
-  // ------------------------------------------------- offscreen animations
-  // Optional. An infinite CSS animation keeps costing style/layout work even
+  // offscreen animations
+  // Optional. An infinite CSS animation keeps costing style and layout work even
   // when its element is far outside the viewport, and keyframes that move
-  // top/left/width cannot be composited at all. The ivLyrics background blobs
-  // sit 1700 px below Home; pausing them measured +7.4 fps median. This
-  // pauses just the animation while the element is offscreen; the element and
-  // its look are untouched, and it resumes as soon as it scrolls into view.
+  // top/left/width can't be composited at all. The ivLyrics background blobs sit
+  // 1700 px below Home; pausing them measured +6.4 fps median. This pauses only
+  // the animation while the element is offscreen. The element and its look are
+  // untouched, and it resumes as soon as it scrolls into view.
   const OFFSCREEN_ID = "perf-adviser-offscreen";
   const OFFSCREEN_CLASS = "perf-adviser-offscreen-anim";
   const OFFSCREEN_CSS = [
@@ -486,13 +483,13 @@
   // Restore a saved choice on reload. Nothing runs when the switch is off.
   try { syncOffscreen(); } catch (e) { console.warn("Perf Adviser: could not restore the offscreen observer", e); }
 
-  // ----------------------------------------------------- ad / video slots
-  // Diagnostic only, never a fix. A Home ad card or a video shelf can sit in
-  // the DOM while an ad blocker, a theme or Spotify itself hides it. Naming
-  // the container lets a profile row or the Environment table point at the
-  // real element instead of an anonymous div. Perf Adviser does not hide,
-  // remove or pause media: an ad blocker owns that choice, and pausing an
-  // invisible video was not a measured win on this build, so no toggle exists.
+  // ad / video slots
+  // Diagnostic only. A Home ad card or a video shelf can sit in the DOM while an
+  // ad blocker, a theme or Spotify itself hides it. Naming the container lets a
+  // profile row or the Environment table point at the real element instead of
+  // an anonymous div. This extension never hides, removes or pauses media: that
+  // is the ad blocker's call, and pausing an invisible video wasn't a measurable
+  // win on this build, so there is no toggle.
   function mediaLabel(el) {
     if (!el || typeof el.tagName !== "string") return "";
     try {
@@ -553,10 +550,10 @@
     return out;
   }
 
-  // ------------------------------------------------------- panel surface
-  // Spotify's PopupModal surface is translucent + a 32 px blur.
-  // Reuse its own colour at full alpha so the panel matches the theme
-  // but stays readable over whatever page is behind it.
+  // panel surface
+  // Spotify's PopupModal surface is translucent with a 32 px blur. Reuse its own
+  // colour at full alpha so the panel matches the theme but stays readable over
+  // whatever page is behind it.
   function ensurePanelStyle() {
     if (document.getElementById(PANEL_ID)) return;
     const el = document.createElement("style");
@@ -616,25 +613,25 @@
     if (adviserRoot) adviserRoot.scrollTop = panelScroll[adviserRoot.dataset.view || "report"] || 0;
   }
 
-  // ------------------------------------------------------- runtime CSS patches
+  // runtime CSS patches
   // Chromium's :has() invalidation is document-wide: while any live :has() rule
   // exists, a hover can restyle more of the page than the hovered control. Two
-  // patches:
+  // patches deal with it:
   //
-  //   1. track-peek's stylesheet starts selectors with :has(), so they can
-  //      match any element in the document. Mirror those conditions with
-  //      classes we keep in sync, and drop the :has() from the selector.
-  //   2. Every other :has() rule that currently matches nothing is parked
-  //      (selector replaced with an inert one). It is restored as soon as
-  //      something it targets appears. Rules that are in use are never touched.
+  //   1. track-peek's stylesheet starts its selectors with :has(), so they can
+  //      match any element in the document. We mirror those conditions with
+  //      classes we keep in sync and drop the :has() from the selector.
+  //   2. Any other :has() rule that currently matches nothing is parked (its
+  //      selector is swapped for an inert one) and restored as soon as something
+  //      it targets appears. Rules that are in use are never touched.
   //
-  // Both patches only look at Spotify's own CSS files (see isSpotifySheet).
-  // A theme, snippet or extension stylesheet is never rewritten: its rules can
+  // Both patches only look at Spotify's own CSS files (see isSpotifySheet). A
+  // theme, snippet or extension stylesheet is never rewritten: its rules can
   // depend on nodes that mount later, so parking them can silently break that
-  // extension (an ad blocker's hide rule was the case that exposed this).
+  // extension. An ad blocker's hide rule is what showed this up.
   //
-  // Measured on the installed build (3 rounds, pointer parked outside the
-  // target): a wide card hover restyles 951 elements -> 378 with the patch; the
+  // Numbers from the installed build (3 rounds, pointer parked outside the
+  // target): a wide card hover restyles 951 elements, 378 with the patch; the
   // player bar 938 -> 381; a top-bar icon is 7 either way. The card still runs
   // one ~50 ms React task and a ~40 ms layout pass with the patch on. That is
   // Spotify's own re-render, not :has() and not this extension.
@@ -645,7 +642,7 @@
   const PEEK_ANCHOR_SEL = ':has(> [data-testid="player-controls"] .track-peek)';
 
   // Rules that only match while the pointer or keyboard focus is on something
-  // must never be parked. Spotify styles hover states with selectors such as
+  // must never be parked. Spotify styles hover states with selectors like
   // ".YourLibraryX:hover .collapseButton .label" and
   // ".trackListContainer:has(.header:hover) .reveal": at scan time they match
   // nothing, so parking them makes the hover effect stall (Library "Collapse
@@ -1120,7 +1117,7 @@
     document.addEventListener("touchmove", onScrollSignal, { capture: true, passive: true });
   } catch { /* ignore */ }
 
-  // ---------------------------------------------------------------- helpers
+  // helpers
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const median = (vals) => {
     const s = [...vals].sort((a, b) => a - b);
@@ -1134,12 +1131,12 @@
     try { Spicetify.showNotification(msg, !!isError, 4000); } catch { /* ignore */ }
   }
 
-  // ------------------------------------------------------ shared star prompt
-  // Every extension from this repository registers itself here; the first to
-  // load owns one timer and draws a single card. Dismissing or starring the
-  // card marks all listed extensions as asked. A future extension only needs
-  // the registerStarPrompt() call below. A solo install keeps the original
-  // single-extension wording; two or more name every installed extension.
+  // shared star prompt
+  // Every extension from this repo registers here. The first one to load owns
+  // the single timer and draws one card listing whichever are installed (a solo
+  // install keeps the single-extension wording). Dismissing or starring marks
+  // all of them as asked. A new extension only needs the registerStarPrompt()
+  // call below.
   const STAR_CARD_ID = "tenk-star-prompt";
   const STAR_REPO = "https://github.com/10k-Reaper/spicetify-extensions";
   const STAR_BUS = window.__tenkStarBus || (window.__tenkStarBus = { list: [], timer: 0, done: false });
@@ -1342,7 +1339,7 @@
     return Math.round(Math.pow(1.2, level / 100) * 100) + "% (level " + level + ")";
   }
 
-  // ---------------------------------------------------------------- profiler
+  // profiler
   // Compact profiler. All wrappers are installed only while a recording runs,
   // so profiling costs nothing when you are not using it.
   const prof = (() => {
@@ -1440,7 +1437,7 @@
       };
     }
 
-    // ------------------------------------------------------------ forced reads
+    // forced reads
     // A forced read is only useful if it names the code that caused it. The
     // first stack frame outside this file is the immediate reader; for a scroll
     // handler that is the function that touched scrollWidth/clientHeight, which
@@ -1573,7 +1570,7 @@
       }
     }
 
-    // ------------------------------------------------------------ patch/unpatch
+    // patch/unpatch
     function patch() {
       if (!recording) return;
       // Restore whatever was in place when the recording started, not the
@@ -1804,7 +1801,7 @@
     };
   })();
 
-  // ------------------------------------------------------- lag recorder (opt-in)
+  // lag recorder (opt-in)
   // Records slow frames continuously while on, so a stutter can be explained
   // afterwards without having started a recording first. One PerformanceObserver,
   // no timers, no wrappers. Uses long-animation-frame when the build supports it
@@ -1821,13 +1818,13 @@
     let dropped = 0;
     let lastAt = 0;
 
-    // ---- navigation timing (shares this observer) --------------------------
-    // Definition, also documented in the README and the panel: from the route
-    // change, sum the blocking time of every long frame that STARTED inside the
-    // next 2 s, then add the time from the route change to the END of the last
-    // such frame ("settle"). costMs = settleMs + blockingMs. It is not first
-    // paint and it stays near zero on a route change that never produces a long
-    // frame, which is the point: it measures jank, not network time.
+    // navigation timing (shares this observer)
+    // Definition (also in the docs and the panel): from the route change, sum
+    // the blocking time of every long frame that STARTED inside the next 2 s,
+    // then add the time from the route change to the END of the last such frame
+    // ("settle"). costMs = settleMs + blockingMs. It isn't first paint, and it
+    // stays near zero when a route change never produces a long frame. That's
+    // intentional: it measures jank, not network time.
     const NAV_WINDOW = 2000;
     const NAV_SAMPLES = 30;
     const NAV_RECENT = 20;
@@ -2034,11 +2031,11 @@
   })();
   try { lag.sync(); } catch (e) { console.warn("Perf Adviser: could not restore lag recording", e); }
 
-  // Route changes are the only navigation signal. The
-  // listener is installed once and does nothing while navTiming is off. On a
-  // real client Spicetify.Platform.History.listen can appear a moment after
-  // extensions start, and a subscription made too early silently sees nothing,
-  // so retry briefly until it exists (then stop; no recurring timer).
+  // Route changes are the only navigation signal. The listener is installed once
+  // and does nothing while navTiming is off. On a real client
+  // Spicetify.Platform.History.listen can show up a moment after extensions
+  // start, and a subscription made too early silently sees nothing, so retry
+  // briefly until it exists, then stop (no recurring timer).
   function subscribeNav() {
     try {
       const H = Spicetify.Platform && Spicetify.Platform.History;
@@ -2059,7 +2056,7 @@
     setTimeout(tick, 250);
   }
 
-  // ---------------------------------------------------------------- environment
+  // environment
   function timeout(promise, ms, fallback) {
     return Promise.race([promise, sleep(ms).then(() => fallback)]);
   }
@@ -2119,7 +2116,7 @@
     }
   }
 
-  // ---------------------------------------------------------- selector health
+  // selector health
   // The fixes target Spotify class names that can be renamed in an update. This
   // registry makes a silent breakage visible: each selector is checked on the
   // route where it should exist, and last-seen evidence is kept with the Spotify
@@ -2287,7 +2284,7 @@
 
   // Marketplace packs every snippet into one <style class="marketplaceSnippets">
   // and prefixes each block with "/* Title - description */". Splitting on those
-  // comments gives per-snippet CSS without relying on names or a fixed list.
+  // comments gives per-snippet CSS with no names or fixed list involved.
   function snippetSources() {
     const out = [];
     const el = document.querySelector("style.marketplaceSnippets");
@@ -2439,7 +2436,7 @@
     };
   }
 
-  // ---------------------------------------------------------------- benchmark
+  // benchmark
   function findScroller() {
     const candidates = [...document.querySelectorAll("*")].filter((el) => {
       if (el.scrollHeight <= el.clientHeight + 200) return false;
@@ -2546,7 +2543,7 @@
     };
   }
 
-  // ---------------------------------------------------------------- panel
+  // panel
   let last = null;
   let busy = false;
   let authorPick = null;
@@ -2660,8 +2657,9 @@
     }
   }
 
-  // Thresholds are explicit constants. They are calibrated from measured extensions on one machine; see
-  // docs/MEASUREMENTS.md. They are heuristics, not a certification.
+  // Thresholds are plain constants, calibrated from a handful of extensions
+  // measured on one machine (see docs/MEASUREMENTS.md). Treat them as
+  // heuristics, not a certification.
   const AUTHOR = {
     forcedMs: 2,
     scrollMs: 6000,
@@ -2670,7 +2668,7 @@
     intervalsPerSec: { pass: 2, warn: 10 },
   };
 
-  // ---------------------------------------------------------------- bisect
+  // bisect
   // Guided, never automatic: extension toggles are the user's job, because this
   // extension must not disable anything. One round toggles half of the current
   // candidates; the user applies that in Marketplace and reloads. A change
@@ -2760,7 +2758,7 @@
     return out.sort((a, b) => a.localeCompare(b));
   }
 
-  // -------------------------------------------------- bisect -> Marketplace
+  // bisect -> Marketplace
   // Applying a round is the user's job, so this only navigates to
   // Marketplace -> Installed and marks the cards named in the round. It never
   // presses Remove, never writes Marketplace storage and never unloads an
@@ -4060,7 +4058,7 @@
     rtSec.appendChild(rtCard);
     body.appendChild(rtSec);
 
-    // ------------------------------------------------ other tab: cost tools
+    // other tab: cost tools
     // profiler (attribute cost)
     const pCard = h("div", `display:flex;flex-direction:column;gap:10px;background:${C.card};border-radius:12px;padding:12px 14px;`);
     const pTop = h("div", "display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;");
@@ -4127,7 +4125,7 @@
     }
     oBody.appendChild(pCard);
 
-    // ------------------------------------------------ slow-frame recorder
+    // slow-frame recorder
     const lagCard = h("div", `display:flex;flex-direction:column;gap:10px;background:${C.card};border-radius:12px;padding:12px 14px;`);
     const lagTop = h("div", "display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;");
     const lagText = h("div", "display:flex;flex-direction:column;gap:3px;flex:1 1 340px;min-width:260px;");
@@ -4192,7 +4190,7 @@
     }
     oBody.appendChild(lagCard);
 
-    // ------------------------------------------------ route change cost
+    // route change cost
     const navCard = h("div", `display:flex;flex-direction:column;gap:10px;background:${C.card};border-radius:12px;padding:12px 14px;`);
     const navTop = h("div", "display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;");
     const navText = h("div", "display:flex;flex-direction:column;gap:3px;flex:1 1 340px;min-width:260px;");
@@ -4249,7 +4247,7 @@
     }
     oBody.appendChild(navCard);
 
-    // ------------------------------------------------ selector health
+    // selector health
     const selSec = section("Selector health");
     const selCard = h("div", `display:flex;flex-direction:column;gap:10px;background:${C.card};border-radius:12px;padding:12px 14px;`);
     if (health) {
@@ -4287,7 +4285,7 @@
     selSec.appendChild(selCard);
     body.appendChild(selSec);
 
-    // ------------------------------------------------ author check (heuristic)
+    // author check (heuristic)
     const aCard = h("div", `display:flex;flex-direction:column;gap:10px;background:${C.card};border-radius:12px;padding:12px 14px;`);
     const aTop = h("div", "display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;");
     const aText = h("div", "display:flex;flex-direction:column;gap:3px;flex:1 1 340px;min-width:260px;");
@@ -4481,13 +4479,13 @@
     showPanel();
   }
 
-  // ------------------------------------------------ keep panel.onopen fresh
+  // keep panel.onopen fresh
   function showPanel() {
     if (last) last.when = Date.now();
     renderPanel();
   }
 
-  // ---------------------------------------------------------------- install
+  // install
   (async function install() {
     for (let i = 0; i < 150 && !(window.Spicetify && Spicetify.PopupModal && (Spicetify.Topbar || Spicetify.Menu)); i++) {
       await sleep(200);

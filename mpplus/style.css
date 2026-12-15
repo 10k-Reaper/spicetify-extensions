@@ -1,0 +1,2 @@
+/* Marketplace+ styles live inside index.js (the CSS constant), so the app has a
+   single source of styling and never touches the rest of the Spotify client. */

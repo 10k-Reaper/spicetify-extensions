@@ -1,52 +1,48 @@
-// marketplace-favorites.js - star items in Spicetify Marketplace and sort by favorites.
+// marketplace-favorites.js - star items in Spicetify Marketplace and sort
+// favorites first (v0.3.0).
 //
-// v0.3.0
-//
-// What it does
+// What it does:
 //   - Adds a star button to the top-right corner of every Marketplace card
 //     (Extensions, Themes, Snippets, Apps, Installed).
-//   - Adds "Favorites first" to Marketplace's sort dropdown. Favorited cards
-//     move to the front using CSS `order`, so Marketplace's own React tree is
-//     never reordered or rewritten.
-//   - Saves favorites locally (localStorage), can export and import them as a
-//     JSON file, and, only after you confirm once, backs them up to private
-//     playlists in your Spotify account so they survive a reinstall or a new PC.
-//     Backup uses Spotify's internal RootlistAPI and PlaylistAPI, because the
+//   - Adds "Favorites first" to Marketplace's sort dropdown. Starred cards move
+//     to the front with CSS `order`, so Marketplace's React tree is never
+//     reordered or rewritten.
+//   - Saves favorites in localStorage, exports and imports them as JSON, and,
+//     only after you confirm once, backs them up to private playlists in your
+//     Spotify account so they survive a reinstall or a new PC. Backup goes
+//     through Spotify's internal RootlistAPI and PlaylistAPI, because the
 //     public Web API returns 429 "Failed to fetch" from the current desktop
-//     client. Backup playlists live in a "z Marketplace Favorites" folder so
-//     they sit at the bottom of the library.
+//     client.
 //
-// How the account backup works
-//   Spotify gives extensions no real cloud storage, so favorites are stored as
-//   short hash codes in the DESCRIPTION of private playlists named
-//   "Marketplace Favorites backup 1", "... 2", and so on (about 29 favorites per
-//   playlist). The playlists contain no tracks and live in a folder named
-//   "z Marketplace Favorites". Restoring matches those codes against the cards
-//   you see, so a restored favorite lights up when its card appears. Local and
-//   backup are merged three-way, so removing a favorite on one machine is not
-//   undone by a stale copy on another.
+// Account backup: Spotify gives extensions no cloud storage, so favorites are
+// stored as short hash codes in the DESCRIPTION of private playlists named
+// "Marketplace Favorites backup 1", "... 2", and so on (about 29 favorites per
+// playlist). The playlists hold no tracks and sit in a folder called
+// "z Marketplace Favorites", which sorts to the bottom of the library.
+// Restoring matches the codes against the cards you see, so a restored
+// favorite lights up when its card appears. Local and backup are merged
+// three-way, so removing a favorite on one machine isn't undone by a stale
+// copy on another.
 //
-// Performance
+// Performance:
 //   - Nothing observes the page unless you are on the Marketplace route.
-//   - One MutationObserver, scoped to the main view. It processes only the
-//     cards that were added or changed, in small animation-frame batches, so a
-//     Marketplace sort or a page of new cards never triggers a full rescan.
-//   - A card whose title has not changed reuses its cached key; no author or
-//     URL parsing on ordinary renders.
+//   - One MutationObserver, scoped to the main view, handles only added or
+//     changed cards in small animation-frame batches, so sorting or loading a
+//     page never triggers a full rescan.
+//   - A card whose title hasn't changed reuses its cached key, so ordinary
+//     renders do no author or URL parsing.
 //   - The sort-menu watcher polls for 1.5 s after a click on the sort control
-//     only, and stops as soon as the menu is found.
-//   - No network requests until you open Marketplace (read-only lookup) or
-//     change a favorite with backup turned on. No polling.
+//     and stops as soon as it finds the menu.
+//   - No network requests until you open Marketplace (a read-only lookup) or
+//     change a favorite with backup on. No polling.
 //
-// Not done on purpose
-//   - No edits to Marketplace's own files and no hooks into its React state.
-//   - No backup playlist is created without your confirmation.
+// Left out on purpose: edits to Marketplace's own files, hooks into its React
+// state, and creating a backup playlist without your confirmation.
 //
-// Install:
-//   Marketplace -> Extensions -> "Marketplace Favorites", or copy this file to
-//   %APPDATA%\spicetify\Extensions\ and run
-//     spicetify config extensions marketplace-favorites.js
-//     spicetify apply
+// Install: Marketplace -> Extensions -> "Marketplace Favorites", or copy this
+// file to %APPDATA%\spicetify\Extensions\ and run
+//   spicetify config extensions marketplace-favorites.js
+//   spicetify apply
 // Uninstall:
 //   spicetify config extensions marketplace-favorites.js-
 //   spicetify apply -n
@@ -79,7 +75,7 @@
   };
   const CARD_SEL = SEL.card.join(",");
 
-  // ------------------------------------------------------------- helpers
+  // helpers
   function first(root, list) {
     for (const s of list) {
       try { const e = root.querySelector(s); if (e) return e; } catch { /* bad selector */ }
@@ -105,7 +101,7 @@
     return e;
   }
 
-  // -------------------------------------------------------------- store
+  // store
   let st = { v: 1, ids: {}, base: [], backup: null, lastSync: 0 };
   const diag = { cards: 0, lastError: "", syncs: 0, lastSyncMsg: "never", menuInjected: 0, scans: 0 };
 
@@ -136,7 +132,7 @@
   const count = () => Object.keys(st.ids).length;
   const isFav = (hash) => Object.prototype.hasOwnProperty.call(st.ids, hash);
 
-  // -------------------------------------------------------------- CSS
+  // CSS
   function injectCSS() {
     if (document.getElementById(STYLE_ID)) return;
     const s = document.createElement("style");
@@ -158,7 +154,7 @@
   const STAR_SVG =
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>';
 
-  // --------------------------------------------------------- route + scan
+  // route + scan
   function route() {
     try { return Spicetify.Platform.History.location.pathname || ""; } catch { return location.pathname || ""; }
   }
@@ -219,8 +215,8 @@
     return { key: title.toLowerCase() + "|" + author, title };
   }
 
-  // The star itself keeps its layout inline with !important: a stylesheet rule
-  // alone was overridden on some builds and left the star in the card flow.
+  // The star's layout is also set inline with !important. A stylesheet rule on
+  // its own got overridden on some builds and left the star in the card flow.
   const STAR_STYLE = {
     position: "absolute", top: "8px", right: "8px", left: "auto", bottom: "auto",
     margin: "0", "z-index": "5", width: "32px", height: "32px", "min-width": "32px",
@@ -237,9 +233,9 @@
   }
 
   // The star is positioned against the card. The stylesheet rule above uses
-  // !important; the old code also read getComputedStyle(card) for every card on
-  // first sight, which forced a style recalculation 496 times when Marketplace
-  // opened. No DOM read is needed here anymore.
+  // !important, so no DOM read is needed here. An earlier version called
+  // getComputedStyle(card) on every new card, which forced 496 style
+  // recalculations when Marketplace opened.
   function processCard(card) {
     let star = null;
     for (const c of card.children) if (c.classList && c.classList.contains("mpfav-star")) { star = c; break; }
@@ -338,8 +334,8 @@
     else if (sortFirst) chase();
   }
 
-  // MutationObserver only queues the cards that appeared. Sorting or loading a
-  // page no longer re-walks every card already on screen.
+  // The MutationObserver only queues the cards that appeared, so sorting or
+  // loading a page doesn't re-walk every card already on screen.
   function onMutations(records) {
     if (!onMarketplace()) { stopWatching(); return; }
     for (const rec of records) {
@@ -370,7 +366,7 @@
     if (onMarketplace()) startWatching(); else stopWatching();
   }
 
-  // ------------------------------------------------------------ toggling
+  // toggling
   function toggle(card, hash, title) {
     if (isFav(hash)) delete st.ids[hash];
     else st.ids[hash] = { n: title || "", t: Date.now() };
@@ -403,7 +399,7 @@
     document.addEventListener(type, onPointer, true);
   }
 
-  // ------------------------------------------------------ sort dropdown
+  // sort dropdown
   let menuPoll = 0;
   let menuUntil = 0;
   let sortTrigger = null;
@@ -413,9 +409,9 @@
     if (menuPoll) { cancelAnimationFrame(menuPoll); menuPoll = 0; }
   }
 
-  // Poll only while the sort menu is expected. The old body-wide
+  // Poll only while the sort menu is expected. An earlier body-wide
   // MutationObserver fired on every DOM change (including a Marketplace sort
-  // rendering 496 cards) and was not coalesced.
+  // rendering 496 cards) and wasn't coalesced.
   function startMenuWatch(trigger, root) {
     stopMenuWatch();
     const text = norm(trigger.textContent);
@@ -532,7 +528,7 @@
     refreshPanel();
   }
 
-  // ------------------------------------------------ load cards for favorites
+  // load cards for favorites
   // Marketplace loads cards a page at a time, so a favorite on a page that has
   // not loaded yet cannot be moved to the front. While "Favorites first" is on,
   // press Marketplace's own "Load more" button until every favorite of the
@@ -609,7 +605,7 @@
     refreshPanel();
   }
 
-  // -------------------------------------------------------- account backup
+  // account backup
   const API_HEAD = { me: "" };
   let syncing = false;
   let syncQueued = false;
@@ -813,7 +809,7 @@
     found.sort((a, b) => a.n - b.n);
 
     // Keep the backups together in a folder at the bottom of the library. The
-    // folder is only created after the person has agreed to account backup.
+    // folder is only created after the user has agreed to account backup.
     if (st.backup === true) {
       if (!backupFolderUri) backupFolderUri = await createBackupFolder(api);
       if (backupFolderUri && typeof api.root.move === "function") {
@@ -1059,7 +1055,7 @@
   }
 
   // First Marketplace visit this session: a read-only lookup, so a reinstall
-  // finds the backup made earlier (which the person already agreed to).
+  // finds the backup made earlier (which the user already agreed to).
   async function firstVisit() {
     if (st.backup === true) { syncNow(); return; }
     if (st.backup === false) return;
@@ -1081,7 +1077,7 @@
     }
   }
 
-  // ---------------------------------------------------- confirm + panel
+  // confirm + panel
   function ensurePanelStyle() {
     if (document.getElementById(PANEL_STYLE_ID)) return;
     const s = document.createElement("style");
@@ -1156,8 +1152,8 @@
   let panelRefresh = null;
   function refreshPanel() { if (panelRefresh) panelRefresh(); }
 
-  // ---------------------------------------------------------- JSON backup
-  // A file the person keeps themselves. Works with account backup on or off and
+  // JSON backup
+  // A file the user keeps themselves. Works with account backup on or off and
   // carries names, so a restored favorite is readable before its card loads.
   function exportData() {
     return {
@@ -1345,12 +1341,12 @@
   }
   registerMenu(0);
 
-  // ------------------------------------------------------ shared star prompt
-  // Every extension from this repository registers itself here; the first to
-  // load owns one timer and draws a single card. Dismissing or starring the
-  // card marks all listed extensions as asked. A future extension only needs
-  // the registerStarPrompt() call below. A solo install keeps the original
-  // single-extension wording; two or more name every installed extension.
+  // shared star prompt
+  // Every extension from this repo registers here. The first one to load owns
+  // the single timer and draws one card listing whichever are installed (a solo
+  // install keeps the single-extension wording). Dismissing or starring marks
+  // all of them as asked. A new extension only needs the registerStarPrompt()
+  // call below.
   const STAR_CARD_ID = "tenk-star-prompt";
   const STAR_REPO = "https://github.com/10k-Reaper/spicetify-extensions";
   const STAR_BUS = window.__tenkStarBus || (window.__tenkStarBus = { list: [], timer: 0, done: false });
@@ -1513,7 +1509,7 @@
   }
   registerStarPrompt({ id: "marketplace-favorites", name: "Marketplace Favorites", key: "marketplace-favorites-star-prompt-v1" });
 
-  // -------------------------------------------------------------- start
+  // start
   function listenRoute(tries) {
     try {
       const H = Spicetify.Platform.History;
