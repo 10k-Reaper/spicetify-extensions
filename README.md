@@ -9,8 +9,9 @@ Each one has its own install steps, docs and license.
 
 Finds what makes Spotify's Home page stutter and applies reversible CSS fixes.
 
-Install it from the Spicetify Marketplace, or follow the steps in
-[docs/perf-adviser.md](docs/perf-adviser.md).
+Install it from the Spicetify Marketplace, grab
+[`perf-adviser.js`](https://github.com/10k-Reaper/spicetify-extensions/releases/latest/download/perf-adviser.js)
+from the latest release, or see [docs/perf-adviser.md](docs/perf-adviser.md).
 
 ### [Adblock Lite](docs/adblock-lite.md)
 
