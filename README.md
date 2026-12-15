@@ -1,13 +1,13 @@
 # Spicetify Extensions
 
-Spicetify extensions maintained by [10k-Reaper](https://github.com/10k-Reaper).
+Spicetify extensions maintained by [10k-Reaper](https://github.com/10k-Reaper) (me).
 Each one has its own install steps, docs and license.
 
 ## Extensions
 
 ### [Performance Adviser](docs/perf-adviser.md)
 
-Finds what makes Spotify's Home page stutter and applies reversible CSS fixes.
+Finds what makes Spotify's Home page stutter and applies toggle-able CSS fixes.
 
 Install it from the Spicetify Marketplace, grab
 [`perf-adviser.js`](https://github.com/10k-Reaper/spicetify-extensions/releases/latest/download/perf-adviser.js)
@@ -15,7 +15,7 @@ from the latest release, or see [docs/perf-adviser.md](docs/perf-adviser.md).
 
 ### [Adblock Lite](docs/adblock-lite.md)
 
-A lighter alternative to Adblockify: one early CSS rule, live ad-slot clearing,
+A lighter* alternative to Adblockify: one early CSS rule, live ad-slot clearing,
 and optional plan and feature overrides. Every feature has its own switch in
 the settings panel.
 
