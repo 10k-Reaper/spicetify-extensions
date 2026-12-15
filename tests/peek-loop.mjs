@@ -8,7 +8,7 @@
 // loop starved timers and rendering for as long as a .track-peek node existed.
 //
 // This test reproduces that with the real file and a stub Spicetify global:
-//   node tests/peek-loop.mjs                    # current perf-adviser.js
+//   node tests/peek-loop.mjs                    # current Extensions/perf-adviser.js
 //   node tests/peek-loop.mjs --file tests/fixtures/perf-adviser-1.0.1.js
 //
 // Exits 0 when the fixed behaviour is observed, 1 otherwise.
@@ -24,7 +24,7 @@ const root = path.resolve(here, "..");
 
 const argv = process.argv.slice(2);
 const fileArg = argv.indexOf("--file");
-const target = path.resolve(root, fileArg >= 0 ? argv[fileArg + 1] : "perf-adviser.js");
+const target = path.resolve(root, fileArg >= 0 ? argv[fileArg + 1] : "Extensions/perf-adviser.js");
 const CAP = 5000;
 const WINDOW_MS = 300;
 

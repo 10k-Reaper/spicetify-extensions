@@ -2,7 +2,7 @@
 
 A Spicetify extension that measures how smoothly Spotify scrolls, works out which snippet, theme or extension is costing you frames, and applies reversible CSS fixes for the rest. It's one file and it never touches Spotify's own JavaScript.
 
-![Performance Adviser panel](../perf-adviser-preview.png)
+![Performance Adviser panel](preview/perf-adviser-preview.png)
 
 ![Release downloads](https://img.shields.io/github/downloads/10k-Reaper/spicetify-extensions/total?label=release%20downloads)
 

@@ -1,4 +1,4 @@
-// mpplus/index.js - Marketplace+ custom app
+// Apps/mpplus/index.js - Marketplace+ custom app
 // GitHub-backed catalog with search/filter/sort, shared favorites, installed-item
 // management, Discover, collections, and versioned backup/restore.
 // Runs at /mpplus: the folder name is the route, and it must NOT start with
@@ -32,12 +32,12 @@ const APP_VERSION = "1.2.8";
 
 // Marketplace+ self-update check (separate from installed-item updates). The app
 // is installed as a Spicetify CustomApp, so the check reads the version declared
-// in the published repository's mpplus/manifest.json and shows the matching
-// manual update command. The About panel reports when the published manifest is
-// missing, unreadable, or has no version.
+// in the published repository's Apps/mpplus/manifest.json and shows the
+// matching manual update command. The About panel reports when the published
+// manifest is missing, unreadable, or has no version.
 const MPPLUS_UPDATE_REPO = "10k-Reaper/spicetify-extensions";
 const MPPLUS_UPDATE_BRANCH = "main";
-const MPPLUS_UPDATE_MANIFEST_PATH = "mpplus/manifest.json";
+const MPPLUS_UPDATE_MANIFEST_PATH = "Apps/mpplus/manifest.json";
 
 function normalizeVersion(value) {
   return String(value || "").trim().replace(/^v/i, "");
@@ -73,9 +73,9 @@ function marketplacePlusUpdateCommand() {
   const repoUrl = `https://github.com/${MPPLUS_UPDATE_REPO}`;
   const os = String(Spicetify.Platform?.PlatformData?.os_name || (typeof navigator !== "undefined" ? navigator.platform : "") || "").toLowerCase();
   if (os.includes("win")) {
-    return `$dst="$env:APPDATA\\spicetify\\CustomApps\\mpplus"; $tmp="$env:TEMP\\mpplus-update"; Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue; git clone --depth 1 ${repoUrl} $tmp; New-Item -ItemType Directory -Force $dst | Out-Null; Copy-Item -Recurse -Force "$tmp\\mpplus\\*" $dst; spicetify apply`;
+    return `$dst="$env:APPDATA\\spicetify\\CustomApps\\mpplus"; $tmp="$env:TEMP\\mpplus-update"; Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue; git clone --depth 1 ${repoUrl} $tmp; New-Item -ItemType Directory -Force $dst | Out-Null; Copy-Item -Recurse -Force "$tmp\\Apps\\mpplus\\*" $dst; spicetify apply`;
   }
-  return `dst="$HOME/.config/spicetify/CustomApps/mpplus"; tmp="$(mktemp -d)"; git clone --depth 1 ${repoUrl} "$tmp/mpplus-update" && mkdir -p "$dst" && cp -R "$tmp/mpplus-update/mpplus/." "$dst/" && spicetify apply`;
+  return `dst="$HOME/.config/spicetify/CustomApps/mpplus"; tmp="$(mktemp -d)"; git clone --depth 1 ${repoUrl} "$tmp/mpplus-update" && mkdir -p "$dst" && cp -R "$tmp/mpplus-update/Apps/mpplus/." "$dst/" && spicetify apply`;
 }
 
 // Versioned Marketplace+ user data. Installed item registries stay in the
@@ -278,7 +278,7 @@ loadFavs();
 //     Marketplace Favorites extension) toggled by StarButton.
 //   - Marketplace+ Favorites: an aggregate count of Marketplace+ users who
 //     favorited the same stable item, served by the optional popularity
-//     service in mpplus/server. Counts are cache state, never user data.
+//     service in Apps/mpplus/server. Counts are cache state, never user data.
 const POPULARITY_ENDPOINT = "";
 const POPULARITY_CACHE_KEY = "mpplus:popularity-cache:v1";
 const POPULARITY_QUEUE_KEY = "mpplus:popularity-queue:v1";

@@ -60,9 +60,9 @@ from the latest release, or see
 
 There are two license scopes here:
 
-- The root-level files (`perf-adviser.js`, `adblock-lite.js`,
-  `marketplace-favorites.js`, the root `README.md`, `manifest.json`, `docs/`,
-  `tests/` and `scripts/`) are MIT. See [LICENSE](LICENSE).
+- The extension sources in `Extensions/`, preview images in `docs/preview/`,
+  and repository files (`README.md`, `manifest.json`, `docs/`, `tests/` and
+  `scripts/`) are MIT. See [LICENSE](LICENSE).
 - `revived/liquid-lyrics-revival/` is AGPL-3.0. See
   [its LICENSE](revived/liquid-lyrics-revival/LICENSE) and
   [NOTICE.md](revived/liquid-lyrics-revival/NOTICE.md).

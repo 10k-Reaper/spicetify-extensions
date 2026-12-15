@@ -83,4 +83,4 @@ Don't pull in code from another project, SpotiKit included, unless you've confir
 
 Where you can, keep the subtree import, the file rename, the link updates, the manifest entry and the docs changes as separate commits.
 
-Don't move or rename the root `perf-adviser.js`. Existing Marketplace installs fetch it from the repo root.
+Regular extension entry files live in `Extensions/` and their preview images live in `docs/preview/`. When moving or renaming a file referenced by the root `manifest.json`, update the manifest paths so Marketplace installs keep finding it.

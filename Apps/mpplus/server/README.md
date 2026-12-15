@@ -27,7 +27,7 @@ are sent.
 ## Deploy
 
 ```sh
-cd mpplus/server
+cd Apps/mpplus/server
 npx wrangler deploy
 ```
 

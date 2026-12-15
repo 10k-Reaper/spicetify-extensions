@@ -157,7 +157,7 @@ Marketplace+ can export and import its local state as a versioned JSON file from
 - Settings is an icon in the top-right of the Marketplace+ header and opens a pop-out dialog; it is not a tab. Backup & Restore and About remain available inside it.
 - General preferences: show archived repositories, compact cards, keyboard shortcuts, and update-notification scope (all, extensions only, themes only, or none).
 - Local data actions: clear the GitHub response cache, search history, or recently viewed items. Clearing these never deletes favorites, collections, or installed items.
-- About shows the Marketplace+ version, data schema version, collection count, the community popularity service status, and a **Check for Marketplace+ updates** action. That check is separate from installed-extension/theme updates: it reads the version from the `mpplus/manifest.json` file in `10k-Reaper/spicetify-extensions`, reports the installed and latest versions, and offers a copyable CustomApp update command (PowerShell on Windows) when the published version is newer. If the repository has not published that version file yet, the panel says so instead of guessing.
+- About shows the Marketplace+ version, data schema version, collection count, the community popularity service status, and a **Check for Marketplace+ updates** action. That check is separate from installed-extension/theme updates: it reads the version from the `Apps/mpplus/manifest.json` file in `10k-Reaper/spicetify-extensions`, reports the installed and latest versions, and offers a copyable CustomApp update command (PowerShell on Windows) when the published version is newer. If the repository has not published that version file yet, the panel says so instead of guessing.
 - Keyboard shortcuts (when enabled): `/` or `Ctrl/Cmd+K` focuses the Marketplace+ search bar. `Ctrl/Cmd+K` is intercepted in the capture phase so Spotify's own search does not open. Shortcuts are ignored while typing in an input, textarea, select, or contenteditable element.
 - Compact mode reduces card height and hides descriptions while keeping the actions and metadata.
 
@@ -186,7 +186,7 @@ Marketplace+ can export and import its local state as a versioned JSON file from
 
 ## Community popularity service (optional)
 
-Marketplace+ works without it. To enable community Marketplace+ Favorites counts, deploy `mpplus/server` (Cloudflare Worker + Durable Object), then set `POPULARITY_ENDPOINT` in `index.js` to the deployed base URL. See `mpplus/server/README.md`. The app degrades gracefully to GitHub-star ordering while the service is unconfigured or unreachable, and the About panel shows the current service status and queued offline changes.
+Marketplace+ works without it. To enable community Marketplace+ Favorites counts, deploy `Apps/mpplus/server` (Cloudflare Worker + Durable Object), then set `POPULARITY_ENDPOINT` in `index.js` to the deployed base URL. See `Apps/mpplus/server/README.md`. The app degrades gracefully to GitHub-star ordering while the service is unconfigured or unreachable, and the About panel shows the current service status and queued offline changes.
 
 ## Installation
 
@@ -196,7 +196,7 @@ Marketplace+ works without it. To enable community Marketplace+ Favorites counts
 3. Install and restart Spotify. The `subfiles_extension` companion will be registered as a startup extension.
 
 ### Manual development install
-1. Copy the complete `mpplus` folder to your Spicetify `CustomApps` directory.
+1. Copy the complete `Apps/mpplus` folder from the repository to your Spicetify `CustomApps` directory.
 2. Ensure `mpplus` is enabled in your Spicetify custom-app configuration.
 3. Run `spicetify apply` and restart Spotify.
 

@@ -9,7 +9,7 @@ import puppeteer from "puppeteer-core";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
-const target = path.resolve(root, "perf-adviser.js");
+const target = path.resolve(root, "Extensions", "perf-adviser.js");
 const fixtures = path.resolve(here, "fixtures");
 const browserPath = fs.existsSync("C:/Program Files/Google/Chrome/Application/chrome.exe")
   ? "C:/Program Files/Google/Chrome/Application/chrome.exe"
